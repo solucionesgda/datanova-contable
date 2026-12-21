@@ -50,9 +50,23 @@ En el mayor el saldo es debe − haber: positivo es saldo deudor, negativo saldo
 sumas y saldos muestra las cuentas con movimientos, con las cuentas padre sumando a sus hijas; los totales
 se calculan solo sobre las cuentas imputables para no contar dos veces.
 
-## Integración con fiscal (etapa 2, pendiente)
+## Integración con fiscal (etapa 2)
 
-Hace falta en `datanova-fiscal` una consulta de comprobantes AUTORIZADOS desde un cursor: hoy
-`GET /v1/comprobantes` exige un filtro y no permite leer "todo lo nuevo desde la última vez". La
-contabilidad guarda el cursor y retoma desde ahí si fiscal no está disponible. Las cuentas de imputación de
-ventas e IVA por tipo de comprobante y alícuota serán una tabla de datos por empresa.
+`datanova-fiscal` expone `GET /v1/autorizados?desde=&limite=`: los comprobantes AUTORIZADOS después de un
+cursor, en orden de autorización, y el cursor `siguiente`. El importador (`src/integracion/importador.ts`):
+
+1. Lee las reglas de imputación vigentes de la empresa (tabla `reglas_imputacion`, versionada) y verifica que
+   todas sus cuentas existan y sean imputables. Sin reglas válidas no lee nada.
+2. Pide a fiscal lo nuevo desde el último cursor guardado (`cursores_fiscal`).
+3. Por cada comprobante, en una transacción: arma el asiento (`asientoDeComprobante`), lo registra con origen
+   `FISCAL` y guarda el comprobante tal como llegó (`comprobantes_fiscales`), que alimenta el subdiario de IVA
+   ventas.
+4. Al terminar cada lote guarda el cursor nuevo.
+
+Nada se saltea: ante el primer comprobante que no se puede registrar (sin ejercicio para su fecha, moneda
+extranjera, alícuota sin cuenta, importes que no cierran) se detiene, no avanza el cursor y devuelve el motivo.
+Volver a correrlo es seguro: un comprobante ya registrado no genera otro asiento.
+
+Asiento de una factura: debe la contrapartida (total); haber ventas (neto), no gravado, exento, IVA débito por
+alícuota y otros tributos. La nota de crédito invierte debe y haber. Las cuentas las define el contador
+(`docs/CONSULTAS-CONTADOR.md`, punto 2); el código no elige ninguna.

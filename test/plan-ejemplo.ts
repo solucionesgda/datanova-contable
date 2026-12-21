@@ -1,4 +1,7 @@
+import type { ReglasImputacion } from '../src/contable/imputacion.js';
 import type { Cuenta } from '../src/contable/plan-cuentas.js';
+import type { ComprobanteFiscal, ListaAutorizados } from '../src/integracion/comprobante-fiscal.js';
+import type { FuenteFiscal } from '../src/integracion/fuente-fiscal.js';
 
 /** Test-only chart of accounts. It is NOT a model chart: the real one comes from the accountant. */
 export const PLAN_EJEMPLO: Cuenta[] = [
@@ -9,6 +12,7 @@ export const PLAN_EJEMPLO: Cuenta[] = [
   { codigo: '1.2', nombre: 'Deudores por ventas', tipo: 'ACTIVO', imputable: true },
   { codigo: '2', nombre: 'Pasivo', tipo: 'PASIVO', imputable: false },
   { codigo: '2.1', nombre: 'IVA debito fiscal', tipo: 'PASIVO', imputable: true },
+  { codigo: '2.2', nombre: 'IVA debito fiscal 10,5', tipo: 'PASIVO', imputable: true },
   { codigo: '3', nombre: 'Patrimonio neto', tipo: 'PATRIMONIO_NETO', imputable: false },
   { codigo: '3.1', nombre: 'Capital', tipo: 'PATRIMONIO_NETO', imputable: true },
   { codigo: '4', nombre: 'Ingresos', tipo: 'RESULTADO_POSITIVO', imputable: false },
@@ -18,3 +22,54 @@ export const PLAN_EJEMPLO: Cuenta[] = [
 ];
 
 export const linea = (cuenta: string, debe: string, haber: string) => ({ cuenta, debe, haber });
+
+/** Test-only imputation rules over PLAN_EJEMPLO. */
+export const REGLAS_EJEMPLO: ReglasImputacion = {
+  contrapartida: '1.1.1',
+  ventas: '4.1',
+  noGravado: '4.1',
+  exento: '4.1',
+  ivaPorAlicuota: { '21': '2.1', '10.5': '2.2' },
+  tributos: '5.1',
+};
+
+let secuencia = 0;
+
+/** An authorized Factura B of 100 + 21% IVA, as datanova-fiscal returns it. */
+export const comprobante = (cambios: Partial<ComprobanteFiscal> = {}): ComprobanteFiscal => {
+  secuencia++;
+  return {
+    id: `00000000-0000-4000-8000-${String(secuencia).padStart(12, '0')}`,
+    clase: 'FACTURA',
+    estado: 'AUTORIZADO',
+    tipoComprobante: { codigo: 6, descripcion: 'Factura B', letra: 'B' },
+    puntoVenta: 1,
+    numero: secuencia,
+    fecha: '2026-03-10',
+    moneda: { codigo: 'PES', cotizacion: '1' },
+    receptor: { documentoTipo: 'SIN_IDENTIFICAR', condicionIva: 'CONSUMIDOR_FINAL' },
+    importes: {
+      neto: '100.00',
+      noGravado: '0.00',
+      exento: '0.00',
+      iva: [{ alicuota: '21', baseImponible: '100.00', importe: '21.00' }],
+      ivaTotal: '21.00',
+      tributos: '0.00',
+      total: '121.00',
+    },
+    autorizacion: { cae: '12345678901234', vencimiento: '2026-03-20' },
+    ...cambios,
+  };
+};
+
+/** In-memory fiscal feed: the cursor is the position in the list, as rowids would be. */
+export class FuenteFiscalFalsa implements FuenteFiscal {
+  readonly autorizados: ComprobanteFiscal[] = [];
+  pedidos = 0;
+
+  autorizadosDesde(desde: number, limite: number): Promise<ListaAutorizados> {
+    this.pedidos++;
+    const items = this.autorizados.slice(desde, desde + limite);
+    return Promise.resolve({ items, siguiente: desde + items.length });
+  }
+}
