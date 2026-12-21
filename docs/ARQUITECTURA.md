@@ -70,3 +70,23 @@ Volver a correrlo es seguro: un comprobante ya registrado no genera otro asiento
 Asiento de una factura: debe la contrapartida (total); haber ventas (neto), no gravado, exento, IVA débito por
 alícuota y otros tributos. La nota de crédito invierte debe y haber. Las cuentas las define el contador
 (`docs/CONSULTAS-CONTADOR.md`, punto 2); el código no elige ninguna.
+
+## Compras e IVA (etapa 3)
+
+Los comprobantes de compra se cargan a mano (`RepositorioCompras.registrar`) con los importes impresos en el
+comprobante. Se valida que las partes sumen el total, al centavo; el IVA no se recalcula. En una sola
+transacción se guarda el comprobante (`comprobantes_recibidos`) y su asiento: debe compras (o la cuenta
+indicada en `cuentaNeto`), no gravado, exento, percepciones e IVA crédito por alícuota; haber la contrapartida
+(proveedores o caja). La nota de crédito invierte el asiento. Las cuentas salen de `reglas_compras`, versionadas
+por empresa, como en ventas.
+
+- El mismo comprobante (proveedor, clase, letra, punto de venta y número) no se carga dos veces.
+- Una compra cargada por error se anula con un contraasiento (`compras_anuladas`): sale del subdiario y el
+  número se puede volver a cargar.
+- El asiento de una compra queda con origen `MANUAL` (el `CHECK` de `asientos` no se puede ampliar sin rehacer
+  la tabla); `comprobantes_recibidos.asiento_id` lo vincula.
+
+Reportes: subdiario de IVA compras (`iva-compras.ts`, misma estructura que ventas, con percepciones en
+`otrosTributos`) y posición mensual de IVA (`posicion-iva.ts`): débito de ventas menos crédito de compras, por
+mes y alícuota. Es informativa: no incluye saldos a favor anteriores, percepciones, retenciones ni otros
+conceptos de la declaración jurada.

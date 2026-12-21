@@ -1,3 +1,4 @@
+import type { ComprobanteRecibido, ReglasCompras } from '../src/contable/compras.js';
 import type { ReglasImputacion } from '../src/contable/imputacion.js';
 import type { Cuenta } from '../src/contable/plan-cuentas.js';
 import type { ComprobanteFiscal, ListaAutorizados } from '../src/integracion/comprobante-fiscal.js';
@@ -10,15 +11,19 @@ export const PLAN_EJEMPLO: Cuenta[] = [
   { codigo: '1.1.1', nombre: 'Caja', tipo: 'ACTIVO', imputable: true },
   { codigo: '1.1.2', nombre: 'Banco cuenta corriente', tipo: 'ACTIVO', imputable: true },
   { codigo: '1.2', nombre: 'Deudores por ventas', tipo: 'ACTIVO', imputable: true },
+  { codigo: '1.3', nombre: 'IVA credito fiscal', tipo: 'ACTIVO', imputable: true },
+  { codigo: '1.4', nombre: 'Percepciones sufridas', tipo: 'ACTIVO', imputable: true },
   { codigo: '2', nombre: 'Pasivo', tipo: 'PASIVO', imputable: false },
   { codigo: '2.1', nombre: 'IVA debito fiscal', tipo: 'PASIVO', imputable: true },
   { codigo: '2.2', nombre: 'IVA debito fiscal 10,5', tipo: 'PASIVO', imputable: true },
+  { codigo: '2.3', nombre: 'Proveedores', tipo: 'PASIVO', imputable: true },
   { codigo: '3', nombre: 'Patrimonio neto', tipo: 'PATRIMONIO_NETO', imputable: false },
   { codigo: '3.1', nombre: 'Capital', tipo: 'PATRIMONIO_NETO', imputable: true },
   { codigo: '4', nombre: 'Ingresos', tipo: 'RESULTADO_POSITIVO', imputable: false },
   { codigo: '4.1', nombre: 'Ventas', tipo: 'RESULTADO_POSITIVO', imputable: true },
   { codigo: '5', nombre: 'Egresos', tipo: 'RESULTADO_NEGATIVO', imputable: false },
   { codigo: '5.1', nombre: 'Gastos generales', tipo: 'RESULTADO_NEGATIVO', imputable: true },
+  { codigo: '5.2', nombre: 'Compras de mercaderia', tipo: 'RESULTADO_NEGATIVO', imputable: true },
 ];
 
 export const linea = (cuenta: string, debe: string, haber: string) => ({ cuenta, debe, haber });
@@ -73,3 +78,37 @@ export class FuenteFiscalFalsa implements FuenteFiscal {
     return Promise.resolve({ items, siguiente: desde + items.length });
   }
 }
+
+/** Test-only purchase rules over PLAN_EJEMPLO. */
+export const REGLAS_COMPRAS_EJEMPLO: ReglasCompras = {
+  contrapartida: '2.3',
+  compras: '5.2',
+  noGravado: '5.2',
+  exento: '5.2',
+  ivaPorAlicuota: { '21': '1.3', '10.5': '1.3' },
+  percepciones: '1.4',
+};
+
+let numeroCompra = 0;
+
+/** A Factura A from a supplier: 1000 + 21% IVA + 30 percepciones. Fictitious CUIT. */
+export const compra = (cambios: Partial<ComprobanteRecibido> = {}): ComprobanteRecibido => {
+  numeroCompra++;
+  return {
+    proveedor: { cuit: '30000000007', razonSocial: 'Proveedor de prueba SA' },
+    clase: 'FACTURA',
+    letra: 'A',
+    puntoVenta: 2,
+    numero: numeroCompra,
+    fecha: '2026-03-05',
+    importes: {
+      neto: '1000.00',
+      noGravado: '0.00',
+      exento: '0.00',
+      iva: [{ alicuota: '21', baseImponible: '1000.00', importe: '210.00' }],
+      percepciones: '30.00',
+      total: '1240.00',
+    },
+    ...cambios,
+  };
+};

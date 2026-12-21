@@ -40,7 +40,7 @@ npm run check  # typecheck + lint + formato + tests (correr antes de cada commit
 Ver `docs/ARQUITECTURA.md`.
 
 - `src/contable/` — núcleo puro sin I/O: importes, plan de cuentas, validación de asientos, libro diario,
-  mayor y balance de sumas y saldos.
+  mayor, balance de sumas y saldos, imputación de ventas y compras, subdiarios de IVA y posición de IVA.
 - `src/integracion/` — contrato del comprobante de `datanova-fiscal`, cliente HTTP (`GET /v1/autorizados`) e
   importador que genera los asientos.
 - `src/db/` — SQLite, migraciones versionadas (`migrations/`), repositorios de solo inserción.

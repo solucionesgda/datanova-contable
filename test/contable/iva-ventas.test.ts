@@ -38,7 +38,7 @@ describe('subdiario de IVA ventas', () => {
       noGravado: '0.00',
       exento: '10.00',
       iva: { '21': '21.00', '10.5': '10.50' },
-      tributos: '0.00',
+      otrosTributos: '0.00',
       total: '241.50',
     });
   });
