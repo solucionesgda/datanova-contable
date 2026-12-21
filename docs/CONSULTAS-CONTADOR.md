@@ -59,3 +59,25 @@ totales por alícuota). No genera el archivo del Libro IVA Digital.
 diseño de registro oficial vigente de ARCA para citarlo.
 
 **Respuesta:**
+
+## 6. Compras: crédito fiscal y cuentas [TODO(confirmar)]
+
+**Contexto:** las compras se cargan con los importes del comprobante. El sistema no decide qué IVA se computa
+como crédito fiscal: manda cada importe a la cuenta que diga la regla de la empresa.
+
+**Preguntas:**
+
+1. ¿Qué cuentas usamos para compras, IVA crédito fiscal por alícuota, percepciones y proveedores?
+2. En facturas B y C de proveedores, ¿el IVA va al costo? ¿Hay que impedir cargar IVA discriminado en ellas?
+3. ¿Las percepciones se separan por tipo (IVA, Ingresos Brutos) en cuentas distintas?
+
+**Respuesta:**
+
+## 7. Posición mensual de IVA [TODO(confirmar)]
+
+**Contexto:** el sistema calcula, por mes y alícuota, el débito fiscal de ventas menos el crédito fiscal de
+compras. No incluye saldo a favor del mes anterior, percepciones, retenciones ni otros conceptos.
+
+**Pregunta:** ¿qué conceptos de la declaración jurada mensual conviene agregar, y con qué fuente oficial?
+
+**Respuesta:**
