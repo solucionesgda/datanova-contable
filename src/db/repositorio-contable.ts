@@ -29,7 +29,8 @@ export type CodigoErrorContable =
   | 'ASIENTO_INEXISTENTE'
   | 'ASIENTO_YA_ANULADO'
   | 'CONTRAASIENTO_NO_SE_ANULA'
-  | 'ASIENTO_DESCUADRADO_EN_BASE';
+  | 'ASIENTO_DESCUADRADO_EN_BASE'
+  | 'PLAN_YA_CARGADO';
 
 export class ErrorContable extends Error {
   override readonly name = 'ErrorContable';

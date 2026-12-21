@@ -16,6 +16,8 @@ import { PlanInvalidoError } from '../contable/plan-cuentas.js';
 import type { FuenteFiscal } from '../integracion/fuente-fiscal.js';
 import { ErrorFuenteFiscal } from '../integracion/fuente-fiscal.js';
 import { importarDesdeFiscal } from '../integracion/importador.js';
+import { MODELOS, buscarModelo } from '../contable/modelos.js';
+import { cargarModelo } from '../db/cargar-modelo.js';
 
 /*
  * Local HTTP API (/v1) and the web screens (/). Every /v1 route needs the X-API-Key header. Bodies, keys and
@@ -199,7 +201,11 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
     const error = e as Error & { code?: string; statusCode?: number };
     if (error instanceof FallaHttp) return reply.status(error.status).send(error.cuerpo);
     if (error instanceof ErrorContable) {
-      const status = error.codigo.endsWith('INEXISTENTE') ? 404 : 422;
+      const status = error.codigo.endsWith('INEXISTENTE')
+        ? 404
+        : error.codigo === 'PLAN_YA_CARGADO'
+          ? 409
+          : 422;
       return reply.status(status).send({ codigo: error.codigo });
     }
     if (error instanceof PlanInvalidoError)
@@ -240,6 +246,16 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
   app.post('/v1/empresas', async (req, reply) => {
     const id = contable.crearEmpresa(leer(Esquemas.empresa, req.body));
     return reply.status(201).send({ id });
+  });
+  app.get('/v1/modelos', () =>
+    MODELOS.map((m) => ({ id: m.id, nombre: m.nombre, descripcion: m.descripcion, fuente: m.fuente })),
+  );
+  ruta('POST', '/modelo', (req, e) => {
+    const { modelo: id } = leer(z.object({ modelo: z.string().min(1) }), req.body);
+    const modelo = buscarModelo(id);
+    if (modelo === undefined) return fallar(404, 'MODELO_INEXISTENTE');
+    cargarModelo(o.db, { contable, integracion, compras, tesoreria }, e, modelo);
+    return ok({ cuentas: contable.planDeCuentas(e).cuentas, tesoreria: tesoreria.cuentas(e) }, 201);
   });
   ruta('GET', '/ejercicios', (_req, e) => ok(contable.ejercicios(e)));
   ruta('POST', '/ejercicios', (req, e) =>
