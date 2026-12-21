@@ -2,7 +2,7 @@
 
 Sistema contable de partida doble de Datanova. Primero se usa para la contabilidad interna de Datanova; después
 se abre como producto para los comercios clientes y su contador, por eso es multiempresa desde el principio.
-Recibe los comprobantes autorizados de `datanova-fiscal` y los convierte en asientos (etapa 2).
+Recibe los comprobantes autorizados de `datanova-fiscal` y los convierte en asientos.
 
 ## Reglas de trabajo (obligatorias)
 
@@ -41,4 +41,6 @@ Ver `docs/ARQUITECTURA.md`.
 
 - `src/contable/` — núcleo puro sin I/O: importes, plan de cuentas, validación de asientos, libro diario,
   mayor y balance de sumas y saldos.
-- `src/db/` — SQLite, migraciones versionadas (`migrations/`), repositorio de solo inserción.
+- `src/integracion/` — contrato del comprobante de `datanova-fiscal`, cliente HTTP (`GET /v1/autorizados`) e
+  importador que genera los asientos.
+- `src/db/` — SQLite, migraciones versionadas (`migrations/`), repositorios de solo inserción.

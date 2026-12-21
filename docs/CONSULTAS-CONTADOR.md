@@ -40,3 +40,22 @@ asiento con fecha anterior a otros ya registrados. El libro diario se muestra or
 2. ¿La numeración tiene que seguir el orden de las fechas?
 
 **Respuesta:**
+
+## 4. Comprobantes en moneda extranjera [TODO(confirmar)]
+
+**Contexto:** fiscal puede emitir comprobantes en otra moneda con su cotización. Hoy la contabilidad **no** los
+registra: el importador se detiene y avisa.
+
+**Pregunta:** ¿se registran en pesos con la cotización del comprobante? ¿Hace falta otra cuenta o tratamiento?
+
+**Respuesta:**
+
+## 5. Libro IVA Digital [TODO(confirmar)]
+
+**Contexto:** el sistema arma un subdiario de IVA ventas interno (por comprobante, notas de crédito en negativo,
+totales por alícuota). No genera el archivo del Libro IVA Digital.
+
+**Pregunta:** ¿lo presenta usted desde su sistema o conviene que lo genere este? En ese caso necesitamos el
+diseño de registro oficial vigente de ARCA para citarlo.
+
+**Respuesta:**
