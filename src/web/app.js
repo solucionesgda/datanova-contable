@@ -48,8 +48,27 @@ function avisar(texto, tipo = 'bien') {
   if (tipo === 'bien') setTimeout(() => (a.hidden = true), 4000);
 }
 
+// Plain words for the errors a person meets most; the code stays in parentheses for support.
+const MENSAJES = {
+  EMPRESA_INEXISTENTE: 'Todavía no hay una empresa elegida. Creala con "Nueva empresa".',
+  SIN_EJERCICIO_PARA_LA_FECHA: 'No hay un ejercicio abierto para esa fecha. Abrilo en Configuración.',
+  EJERCICIOS_SUPERPUESTOS: 'Ese ejercicio se superpone con otro ya abierto.',
+  EJERCICIO_YA_CERRADO: 'El ejercicio de esa fecha ya está cerrado.',
+  PLAN_YA_CARGADO: 'Esta empresa ya tiene plan de cuentas.',
+  SIN_REGLAS: 'Faltan las reglas de imputación. Cargá el plan modelo en Configuración.',
+  ALICUOTA_SIN_CUENTA: 'Llegó un comprobante con IVA y las reglas no tienen cuenta para ese IVA.',
+  MONEDA_EXTRANJERA_NO_SOPORTADA: 'Todavía no se registran comprobantes en moneda extranjera.',
+  FISCAL_NO_CONFIGURADO: 'Falta configurar FISCAL_URL y FISCAL_API_KEY en el archivo .env.',
+  FISCAL_NO_DISPONIBLE: 'No se pudo conectar con el servicio fiscal. ¿Está corriendo?',
+  NO_AUTENTICADO: 'La clave no es correcta.',
+  DUPLICADO: 'Eso ya estaba cargado.',
+  VALIDACION: 'Hay datos incompletos o con formato incorrecto.',
+};
+
 function explicar(cuerpo) {
   if (cuerpo === null || typeof cuerpo !== 'object') return 'Error desconocido';
+  const clave = [cuerpo.codigo, cuerpo.motivo?.codigo, cuerpo.motivo?.tipo].find((c) => MENSAJES[c]);
+  if (clave) return `${MENSAJES[clave]} (${clave})`;
   const partes = [cuerpo.codigo];
   const m = cuerpo.motivo;
   if (Array.isArray(m))
@@ -192,8 +211,18 @@ async function cargarEmpresa() {
 function vistaNuevaEmpresa() {
   const cuit = el('input', { placeholder: '11 dígitos', maxlength: 11 });
   const razon = el('input', { size: 40 });
+  const primeraVez = $('empresa').options.length === 0;
   pantalla(
-    el('h2', {}, 'Nueva empresa'),
+    el('h2', {}, primeraVez ? 'Bienvenido: empecemos por tu empresa' : 'Nueva empresa'),
+    ...(primeraVez
+      ? [
+          el(
+            'p',
+            { class: 'ayuda' },
+            'Son tres pasos: 1) completá el CUIT y la razón social y tocá Crear; 2) en Configuración, tocá "Cargar plan modelo para monotributista"; 3) ahí mismo, abrí el ejercicio del año.',
+          ),
+        ]
+      : []),
     el(
       'div',
       { class: 'tarjeta' },
@@ -216,7 +245,6 @@ function vistaNuevaEmpresa() {
         },
         'Crear',
       ),
-      el('p', { class: 'ayuda' }, 'Después, en Configuración, cargá el plan modelo y abrí el ejercicio.'),
     ),
   );
 }
@@ -514,7 +542,7 @@ function vistaVentas() {
     if (r.detenido) {
       const m = r.detenido.motivo;
       avisar(
-        `Se importaron ${r.importados}. Se detuvo en ${r.detenido.comprobante ?? 'la configuración'}: ${m.tipo} ${m.codigo ?? m.error?.codigo ?? ''}`,
+        `Se importaron ${r.importados}. Se detuvo en ${r.detenido.comprobante ?? 'la configuración'}: ${explicar({ codigo: m.tipo, motivo: { codigo: m.codigo ?? m.error?.codigo } })}`,
         'mal',
       );
     } else avisar(`Listo: ${r.importados} comprobantes nuevos.`);
@@ -1194,6 +1222,8 @@ function mostrar(nombre) {
   for (const b of document.querySelectorAll('nav button'))
     b.classList.toggle('activo', b.dataset.vista === nombre);
   $('aviso').hidden = true;
+  // No company yet: every screen needs one, so guide to creating it instead of showing an error.
+  if (!estado.empresa) return vistaNuevaEmpresa();
   VISTAS[nombre]();
 }
 
