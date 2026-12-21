@@ -10,6 +10,7 @@ export const PLAN_EJEMPLO: Cuenta[] = [
   { codigo: '1.1', nombre: 'Caja y bancos', tipo: 'ACTIVO', imputable: false },
   { codigo: '1.1.1', nombre: 'Caja', tipo: 'ACTIVO', imputable: true },
   { codigo: '1.1.2', nombre: 'Banco cuenta corriente', tipo: 'ACTIVO', imputable: true },
+  { codigo: '1.1.3', nombre: 'Banco caja de ahorro', tipo: 'ACTIVO', imputable: true },
   { codigo: '1.2', nombre: 'Deudores por ventas', tipo: 'ACTIVO', imputable: true },
   { codigo: '1.3', nombre: 'IVA credito fiscal', tipo: 'ACTIVO', imputable: true },
   { codigo: '1.4', nombre: 'Percepciones sufridas', tipo: 'ACTIVO', imputable: true },
