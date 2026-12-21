@@ -90,3 +90,16 @@ Reportes: subdiario de IVA compras (`iva-compras.ts`, misma estructura que venta
 `otrosTributos`) y posición mensual de IVA (`posicion-iva.ts`): débito de ventas menos crédito de compras, por
 mes y alícuota. Es informativa: no incluye saldos a favor anteriores, percepciones, retenciones ni otros
 conceptos de la declaración jurada.
+
+## Tesorería (etapa 4)
+
+- Una cuenta de tesorería (`cuentas_tesoreria`) marca una cuenta hoja de activo del plan como CAJA o BANCO.
+- Cobros, pagos y transferencias generan su asiento: el cobro debita la caja o banco, el pago la acredita y la
+  transferencia pasa de una cuenta de tesorería a otra.
+- Conciliación bancaria: el extracto se carga por líneas (fecha, descripción, entrada o salida, importe). Si el
+  banco da una referencia por línea, la misma línea no se carga dos veces. Cada línea del extracto se concilia
+  con **una línea del libro** de la cuenta bancaria, venga del asiento que venga (un pago, una compra pagada por
+  banco, un asiento manual), con el mismo sentido e importe.
+- El sistema sugiere pares (mismo sentido e importe, fechas a 5 días o menos, la más cercana primero) y la
+  persona confirma cada uno. Una conciliación se deshace agregando una fila en `conciliaciones_anuladas`.
+- El estado muestra saldo según libros, saldo según extracto, diferencia y las partidas pendientes de cada lado.

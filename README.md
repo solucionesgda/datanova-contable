@@ -3,8 +3,8 @@
 Sistema contable de partida doble de Datanova, pensado para integrarse con
 [datanova-fiscal](https://github.com/solucionesgda/datanova-fiscal) (facturación electrónica ARCA).
 
-Estado: **etapas 1 a 3** (núcleo contable, integración con fiscal, compras e IVA). Todavía no tiene API ni
-pantallas.
+Estado: **etapas 1 a 4** (núcleo contable, integración con fiscal, compras e IVA, tesorería). Todavía no tiene
+API ni pantallas.
 
 - Empresas, ejercicios y plan de cuentas jerárquico por empresa.
 - Asientos de partida doble validados (debe = haber, cuentas imputables, ejercicio abierto).
@@ -14,6 +14,7 @@ pantallas.
   empresa, y subdiario de IVA ventas.
 - Carga de comprobantes de compra con su asiento, sin duplicados, subdiario de IVA compras y posición mensual de
   IVA (débito menos crédito).
+- Cajas y bancos, cobros, pagos y transferencias, y conciliación bancaria con sugerencias.
 
 Ver `CLAUDE.md` para las reglas de trabajo y `docs/ARQUITECTURA.md` para el diseño.
 
