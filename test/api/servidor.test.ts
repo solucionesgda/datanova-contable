@@ -1,0 +1,224 @@
+import type { FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { crearServidor } from '../../src/api/servidor.js';
+import { Env } from '../../src/config/env.js';
+import { abrirBase } from '../../src/db/conexion.js';
+import { migrar } from '../../src/db/migrador.js';
+import {
+  FuenteFiscalFalsa,
+  PLAN_EJEMPLO,
+  REGLAS_COMPRAS_EJEMPLO,
+  REGLAS_EJEMPLO,
+  compra,
+  comprobante,
+} from '../plan-ejemplo.js';
+
+const CLAVE = 'k'.repeat(40);
+let app: FastifyInstance;
+let fuente: FuenteFiscalFalsa;
+
+const llamar = async (method: 'GET' | 'POST', url: string, body?: unknown, clave: string | null = CLAVE) => {
+  const res = await app.inject({
+    method,
+    url,
+    headers: clave === null ? {} : { 'x-api-key': clave },
+    ...(body === undefined ? {} : { payload: body as object }),
+  });
+  return {
+    status: res.statusCode,
+    body: res.json<Record<string, unknown> & unknown[]>(),
+    headers: res.headers,
+  };
+};
+
+const prepararEmpresa = async (): Promise<string> => {
+  const e = await llamar('POST', '/v1/empresas', { cuit: '20000000001', razonSocial: 'Empresa de prueba' });
+  const id = e.body.id as string;
+  await llamar('POST', `/v1/empresas/${id}/ejercicios`, { inicio: '2026-01-01', cierre: '2026-12-31' });
+  await llamar('POST', `/v1/empresas/${id}/cuentas`, PLAN_EJEMPLO);
+  return id;
+};
+
+beforeEach(() => {
+  const db = abrirBase(':memory:');
+  migrar(db);
+  fuente = new FuenteFiscalFalsa();
+  app = crearServidor({ db, apiKey: CLAVE, fiscal: fuente });
+});
+afterEach(async () => {
+  await app.close();
+});
+
+describe('API /v1', () => {
+  it('requires the API key on every /v1 route', async () => {
+    expect((await llamar('GET', '/v1/empresas', undefined, null)).status).toBe(401);
+    expect((await llamar('GET', '/v1/empresas', undefined, 'otra')).status).toBe(401);
+    expect((await llamar('GET', '/v1/empresas')).status).toBe(200);
+  });
+
+  it('serves the screens with a strict content security policy and no data', async () => {
+    for (const url of ['/', '/app.js', '/estilos.css']) {
+      const res = await app.inject({ method: 'GET', url });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-security-policy']).toContain("default-src 'self'");
+    }
+    expect((await app.inject({ method: 'GET', url: '/' })).body).toContain('Datanova Contable');
+  });
+
+  it('runs the books end to end: entry, journal, ledger, trial balance and reversal', async () => {
+    const e = await prepararEmpresa();
+    const base = `/v1/empresas/${e}`;
+    const a = await llamar('POST', `${base}/asientos`, {
+      fecha: '2026-02-01',
+      concepto: 'Aporte',
+      lineas: [
+        { cuenta: '1.1.2', debe: '1000.00', haber: '0.00' },
+        { cuenta: '3.1', debe: '0.00', haber: '1000.00' },
+      ],
+    });
+    expect(a.status).toBe(201);
+    const p = 'desde=2026-01-01&hasta=2026-12-31';
+    expect((await llamar('GET', `${base}/diario?${p}`)).body).toMatchObject({ totalDebe: '1000.00' });
+    expect((await llamar('GET', `${base}/mayor?${p}&cuenta=1.1`)).body).toMatchObject({ saldo: '1000.00' });
+    expect((await llamar('GET', `${base}/sumas-y-saldos?${p}`)).body).toMatchObject({
+      totales: { debe: '1000.00', haber: '1000.00' },
+    });
+    const asiento = (a.body as unknown as { asiento: { id: string } }).asiento;
+    const anul = await llamar('POST', `${base}/asientos/${asiento.id}/anulacion`, {
+      fecha: '2026-02-02',
+      concepto: 'Error',
+    });
+    expect(anul.status).toBe(201);
+    expect((await llamar('GET', `${base}/mayor?${p}&cuenta=1.1.2`)).body).toMatchObject({ saldo: '0.00' });
+  });
+
+  it('answers validation, business and missing-resource errors with a code', async () => {
+    const e = await prepararEmpresa();
+    const descuadrado = await llamar('POST', `/v1/empresas/${e}/asientos`, {
+      fecha: '2026-02-01',
+      concepto: 'x',
+      lineas: [
+        { cuenta: '1.1.2', debe: '1.00', haber: '0.00' },
+        { cuenta: '3.1', debe: '0.00', haber: '2.00' },
+      ],
+    });
+    expect(descuadrado).toMatchObject({
+      status: 422,
+      body: { codigo: 'RECHAZADO', motivo: [{ codigo: 'DESCUADRADO' }] },
+    });
+    expect((await llamar('POST', `/v1/empresas/${e}/asientos`, { fecha: 'ayer' })).body).toMatchObject({
+      codigo: 'VALIDACION',
+    });
+    expect((await llamar('GET', '/v1/empresas/no-existe/cuentas')).status).toBe(404);
+    expect((await llamar('POST', '/v1/empresas', { cuit: '20000000001', razonSocial: 'Otra' })).status).toBe(
+      409,
+    );
+    expect(
+      (await llamar('POST', `/v1/empresas/${e}/ejercicios`, { inicio: '2026-06-01', cierre: '2027-05-31' }))
+        .body,
+    ).toEqual({
+      codigo: 'EJERCICIOS_SUPERPUESTOS',
+    });
+    expect(
+      (
+        await llamar('POST', `/v1/empresas/${e}/cuentas`, [
+          { codigo: '1.1.1.1', nombre: 'x', tipo: 'ACTIVO', imputable: true },
+        ])
+      ).body,
+    ).toMatchObject({
+      codigo: 'PLAN_INVALIDO',
+    });
+  });
+
+  it('imports from fiscal, loads purchases and reports IVA', async () => {
+    const e = await prepararEmpresa();
+    const base = `/v1/empresas/${e}`;
+    expect((await llamar('POST', `${base}/importaciones-fiscal`)).body).toMatchObject({
+      detenido: { motivo: { tipo: 'SIN_REGLAS' } },
+    });
+    await llamar('POST', `${base}/reglas-ventas`, REGLAS_EJEMPLO);
+    await llamar('POST', `${base}/reglas-compras`, REGLAS_COMPRAS_EJEMPLO);
+    fuente.autorizados.push(comprobante());
+    expect((await llamar('POST', `${base}/importaciones-fiscal`)).body).toEqual({
+      importados: 1,
+      yaRegistrados: 0,
+      cursor: 1,
+    });
+    expect((await llamar('POST', `${base}/compras`, compra())).status).toBe(201);
+    const p = 'desde=2026-01-01&hasta=2026-12-31';
+    expect((await llamar('GET', `${base}/iva-ventas?${p}`)).body).toMatchObject({
+      totales: { iva: { '21': '21.00' } },
+    });
+    expect((await llamar('GET', `${base}/iva-compras?${p}`)).body).toMatchObject({
+      totales: { iva: { '21': '210.00' } },
+    });
+    expect((await llamar('GET', `${base}/posicion-iva?${p}`)).body).toMatchObject([
+      { mes: '2026-03', saldo: '-189.00' },
+    ]);
+  });
+
+  it('says so when fiscal is not configured', async () => {
+    const db = abrirBase(':memory:');
+    migrar(db);
+    await app.close();
+    app = crearServidor({ db, apiKey: CLAVE, fiscal: null });
+    const e = await prepararEmpresa();
+    expect((await llamar('POST', `/v1/empresas/${e}/importaciones-fiscal`)).body).toEqual({
+      codigo: 'FISCAL_NO_CONFIGURADO',
+    });
+  });
+
+  it('handles treasury and reconciliation', async () => {
+    const e = await prepararEmpresa();
+    const base = `/v1/empresas/${e}/tesoreria`;
+    const banco = (
+      await llamar('POST', `${base}/cuentas`, { nombre: 'Banco', tipo: 'BANCO', cuentaCodigo: '1.1.2' })
+    ).body.valor as string;
+    const mov = await llamar('POST', `${base}/movimientos`, {
+      tipo: 'COBRO',
+      fecha: '2026-03-01',
+      importe: '500.00',
+      cuentaTesoreriaId: banco,
+      contrapartida: '1.2',
+      concepto: 'Cobro',
+    });
+    expect(mov.status).toBe(201);
+    await llamar('POST', `${base}/cuentas/${banco}/extracto`, [
+      {
+        fecha: '2026-03-02',
+        descripcion: 'Deposito',
+        sentido: 'ENTRADA',
+        importe: '500.00',
+        referenciaBanco: 'R1',
+      },
+    ]);
+    const c = (await llamar('GET', `${base}/cuentas/${banco}/conciliacion?hasta=2026-03-31`)).body.valor as {
+      sugerencias: { extractoId: string; libro: string }[];
+    };
+    const s = c.sugerencias[0];
+    if (s === undefined) throw new Error('no suggestion');
+    const [asientoId, orden] = s.libro.split('#');
+    const r = await llamar('POST', `${base}/conciliaciones`, {
+      extractoLineaId: s.extractoId,
+      asientoId,
+      orden: Number(orden),
+    });
+    expect(r.status).toBe(201);
+    expect((await llamar('POST', `${base}/conciliaciones/${String(r.body.valor)}/anulacion`)).status).toBe(
+      201,
+    );
+  });
+});
+
+describe('Env', () => {
+  const base = { CONTABLE_DATA_DIR: '/tmp/x', CONTABLE_API_KEY: CLAVE };
+  it('listens on this PC only unless allowed, and pairs the fiscal settings', () => {
+    expect(Env.parse(base).CONTABLE_HOST).toBe('127.0.0.1');
+    expect(Env.safeParse({ ...base, CONTABLE_HOST: '0.0.0.0' }).success).toBe(false);
+    expect(Env.safeParse({ ...base, CONTABLE_HOST: '0.0.0.0', CONTABLE_PERMITIR_RED: 'true' }).success).toBe(
+      true,
+    );
+    expect(Env.safeParse({ ...base, FISCAL_URL: 'http://127.0.0.1:8787' }).success).toBe(false);
+    expect(Env.safeParse({ ...base, CONTABLE_API_KEY: 'corta' }).success).toBe(false);
+  });
+});

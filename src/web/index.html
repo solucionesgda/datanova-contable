@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Datanova Contable</title>
+    <link rel="stylesheet" href="/estilos.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <h1>Datanova Contable</h1>
+      <div id="sesion">
+        <label>Clave de acceso <input id="clave" type="password" autocomplete="off" /></label>
+        <button id="entrar" type="button">Entrar</button>
+      </div>
+      <div id="empresa-barra" hidden>
+        <label
+          >Empresa
+          <select id="empresa"></select
+        ></label>
+        <button id="nueva-empresa" type="button" class="secundario">Nueva empresa</button>
+        <button id="salir" type="button" class="secundario">Salir</button>
+      </div>
+    </header>
+    <nav id="menu" hidden>
+      <button type="button" data-vista="libros">Libros</button>
+      <button type="button" data-vista="asiento">Asiento manual</button>
+      <button type="button" data-vista="ventas">Ventas</button>
+      <button type="button" data-vista="compras">Compras</button>
+      <button type="button" data-vista="iva">IVA</button>
+      <button type="button" data-vista="tesoreria">Tesorería</button>
+      <button type="button" data-vista="configuracion">Configuración</button>
+    </nav>
+    <div id="aviso" role="status" hidden></div>
+    <main id="contenido">
+      <p class="ayuda">Ingresá la clave de acceso (CONTABLE_API_KEY) para empezar.</p>
+    </main>
+  </body>
+</html>
