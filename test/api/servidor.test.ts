@@ -208,6 +208,50 @@ describe('API /v1', () => {
       201,
     );
   });
+  it('loads the monotributo model into an empty company, all at once, and only once', async () => {
+    const modelos = await llamar('GET', '/v1/modelos');
+    expect(modelos.body.map((m) => (m as { id: string }).id)).toEqual(['monotributo-servicios']);
+    const e = await llamar('POST', '/v1/empresas', { cuit: '20000000001', razonSocial: 'Empresa de prueba' });
+    const id = e.body.id as string;
+    const base = `/v1/empresas/${id}`;
+
+    expect((await llamar('POST', `${base}/modelo`, { modelo: 'otro' })).status).toBe(404);
+    const r = await llamar('POST', `${base}/modelo`, { modelo: 'monotributo-servicios' });
+    expect(r.status).toBe(201);
+    expect((await llamar('GET', `${base}/reglas-ventas`)).body).toMatchObject({ contrapartida: '1.2.01' });
+    expect((await llamar('GET', `${base}/reglas-compras`)).body).toMatchObject({ contrapartida: '2.1.01' });
+    expect((await llamar('GET', `${base}/tesoreria/cuentas`)).body).toHaveLength(2);
+
+    const otra = await llamar('POST', `${base}/modelo`, { modelo: 'monotributo-servicios' });
+    expect(otra).toMatchObject({ status: 409, body: { codigo: 'PLAN_YA_CARGADO' } });
+
+    // And the company works end to end: a Factura C from fiscal is booked with the model's rules.
+    await llamar('POST', `${base}/ejercicios`, { inicio: '2026-01-01', cierre: '2026-12-31' });
+    fuente.autorizados.push(
+      comprobante({
+        tipoComprobante: { codigo: 11, descripcion: 'Factura C', letra: 'C' },
+        importes: {
+          neto: '500.00',
+          noGravado: '0.00',
+          exento: '0.00',
+          iva: [],
+          ivaTotal: '0.00',
+          tributos: '0.00',
+          total: '500.00',
+        },
+      }),
+    );
+    expect((await llamar('POST', `${base}/importaciones-fiscal`)).body).toMatchObject({ importados: 1 });
+    const ss = await llamar('GET', `${base}/sumas-y-saldos?desde=2026-01-01&hasta=2026-12-31`);
+    expect(JSON.stringify(ss.body)).toContain('4.1.01');
+  });
+
+  it('does not load a model over an existing chart', async () => {
+    const id = await prepararEmpresa();
+    const r = await llamar('POST', `/v1/empresas/${id}/modelo`, { modelo: 'monotributo-servicios' });
+    expect(r.status).toBe(409);
+    expect((await llamar('GET', `/v1/empresas/${id}/tesoreria/cuentas`)).body).toEqual([]);
+  });
 });
 
 describe('Env', () => {

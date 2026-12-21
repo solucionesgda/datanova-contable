@@ -113,6 +113,10 @@ conceptos de la declaración jurada.
 - Las rutas de datos cuelgan de `/v1/empresas/:empresaId/…`: ejercicios, cuentas, asientos (y su anulación),
   diario, mayor, sumas y saldos, reglas de ventas y compras, importación desde fiscal, IVA ventas y compras,
   posición de IVA, compras y tesorería (cuentas, movimientos, extracto, conciliación).
+- Modelos de arranque (`src/contable/modelos.ts`): `GET /v1/modelos` los lista y
+  `POST /v1/empresas/:empresaId/modelo {modelo}` carga en una sola transacción el plan de cuentas, las reglas de
+  ventas y compras y las cajas y bancos del modelo. Solo en una empresa sin cuentas (si no, `409 PLAN_YA_CARGADO`).
+  Hoy hay uno, `monotributo-servicios`, sin revisión profesional (ver `CONSULTAS-CONTADOR.md`).
 - Errores: `400 VALIDACION`, `401 NO_AUTENTICADO`, `404` (`EMPRESA_INEXISTENTE`, `NO_ENCONTRADO`…), `409 DUPLICADO`,
   `422 RECHAZADO` con el `motivo` del dominio, `502 FISCAL_NO_DISPONIBLE`.
 - Las pantallas son archivos estáticos sin datos adentro; piden la clave y la guardan solo en la pestaña

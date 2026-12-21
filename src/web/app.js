@@ -216,7 +216,7 @@ function vistaNuevaEmpresa() {
         },
         'Crear',
       ),
-      el('p', { class: 'ayuda' }, 'Después cargá el ejercicio y el plan de cuentas en Configuración.'),
+      el('p', { class: 'ayuda' }, 'Después, en Configuración, cargá el plan modelo y abrí el ejercicio.'),
     ),
   );
 }
@@ -1039,8 +1039,34 @@ function vistaConfiguracion() {
     }
   };
 
+  const cargarModelo = async () => {
+    const r = await intentar(
+      () => api('POST', deEmpresa('/modelo'), { modelo: 'monotributo-servicios' }),
+      'Plan modelo cargado: plan de cuentas, reglas, caja y banco',
+    );
+    if (r) {
+      await cargarEmpresa();
+      vistaConfiguracion();
+    }
+  };
+  const modelo =
+    estado.cuentas.length > 0
+      ? null
+      : el(
+          'div',
+          { class: 'tarjeta' },
+          el('h3', {}, 'Empezar rápido'),
+          el(
+            'p',
+            { class: 'ayuda' },
+            'Carga de una vez un plan de cuentas para monotributista que vende servicios, las reglas de ventas y compras, una caja y un banco. Es una propuesta de Datanova sin revisión de un contador: después podés agregar cuentas y cambiar las reglas.',
+          ),
+          el('button', { type: 'button', onclick: cargarModelo }, 'Cargar plan modelo para monotributista'),
+        );
+
   pantalla(
     el('h2', {}, 'Configuración'),
+    ...(modelo === null ? [] : [modelo]),
     el(
       'div',
       { class: 'tarjeta' },
@@ -1127,7 +1153,7 @@ function vistaConfiguracion() {
       el(
         'p',
         { class: 'ayuda' },
-        'Qué cuenta usa cada importe de las facturas que llegan de fiscal. Las define el contador.',
+        'Qué cuenta usa cada importe de las facturas que llegan de fiscal. El plan modelo trae unas por defecto.',
       ),
       reglasVentas,
     ),

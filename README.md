@@ -27,9 +27,9 @@ npm run build
 npm start              # http://127.0.0.1:8790
 ```
 
-Abrir `http://127.0.0.1:8790` en el navegador de la misma PC e ingresar la clave (`CONTABLE_API_KEY`). Orden sugerido
-la primera vez: crear la empresa, abrir el ejercicio, cargar el plan de cuentas y las reglas de imputación que
-indique el contador (Configuración), y agregar las cajas y bancos.
+Abrir `http://127.0.0.1:8790` en el navegador de la misma PC e ingresar la clave (`CONTABLE_API_KEY`). La primera
+vez: crear la empresa, cargar el **plan modelo para monotributista** (Configuración) y abrir el ejercicio. Guía
+completa en [`docs/PRIMEROS-PASOS.md`](docs/PRIMEROS-PASOS.md).
 
 La base queda en `CONTABLE_DATA_DIR/contable.sqlite`, fuera del repo. El servidor escucha solo en 127.0.0.1;
 para otra interfaz hace falta `CONTABLE_PERMITIR_RED=true`.
