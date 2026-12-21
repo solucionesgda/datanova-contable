@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Local environment and runtime data (database, real company data)
+.env
+.env.*
+!.env.example
+data/
+*.sqlite
+*.sqlite-*
+*.db
+
+# Secrets. Never commit these.
+*.key
+*.pem
+*.p12
+*.pfx
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
