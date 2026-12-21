@@ -23,7 +23,7 @@ Recibe los comprobantes autorizados de `datanova-fiscal` y los convierte en asie
 
 ## Stack
 
-TypeScript (Node 22, ver `.nvmrc`), SQLite (better-sqlite3), decimal.js, Vitest, fast-check.
+TypeScript (Node 22, ver `.nvmrc`), Fastify, SQLite (better-sqlite3), decimal.js, zod, Vitest, fast-check.
 ESLint (typescript-eslint strict) + Prettier. Misma pila que `datanova-fiscal`.
 
 ## Cómo correr
@@ -33,6 +33,7 @@ nvm use        # Node 22
 npm install
 npm test       # tests
 npm run check  # typecheck + lint + formato + tests (correr antes de cada commit)
+npm run dev    # servidor con recarga (necesita .env, ver .env.example)
 ```
 
 ## Arquitectura
@@ -44,3 +45,6 @@ Ver `docs/ARQUITECTURA.md`.
 - `src/integracion/` — contrato del comprobante de `datanova-fiscal`, cliente HTTP (`GET /v1/autorizados`) e
   importador que genera los asientos.
 - `src/db/` — SQLite, migraciones versionadas (`migrations/`), repositorios de solo inserción.
+- `src/api/` — Fastify: API local `/v1` con API key y las pantallas; `src/web/` — pantallas sin build.
+- `src/config/` — variables de entorno (zod). El servidor escucha solo en 127.0.0.1 salvo
+  `CONTABLE_PERMITIR_RED=true`. Nunca loguear API keys ni cuerpos.

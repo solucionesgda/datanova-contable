@@ -75,6 +75,35 @@ export class RepositorioContable {
     return id;
   }
 
+  empresas(): { id: string; cuit: string; razonSocial: string }[] {
+    return this.db
+      .prepare('SELECT id, cuit, razon_social AS razonSocial FROM empresas ORDER BY razon_social')
+      .all() as { id: string; cuit: string; razonSocial: string }[];
+  }
+
+  existeEmpresa(empresaId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM empresas WHERE id = ?').get(empresaId) !== undefined;
+  }
+
+  ejercicios(empresaId: string): Ejercicio[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT e.id, e.inicio, e.cierre, c.ejercicio_id IS NOT NULL AS cerrado
+           FROM ejercicios e LEFT JOIN ejercicio_cierres c ON c.ejercicio_id = e.id
+           WHERE e.empresa_id = ? ORDER BY e.inicio`,
+        )
+        .all(empresaId) as { id: string; inicio: string; cierre: string; cerrado: number }[]
+    ).map((f) => ({ ...f, cerrado: f.cerrado === 1 }));
+  }
+
+  /** Closes a fiscal year of this company. */
+  cerrarEjercicioDeEmpresa(empresaId: string, ejercicioId: string): void {
+    if (!this.ejercicios(empresaId).some((e) => e.id === ejercicioId))
+      throw new ErrorContable('EJERCICIO_INEXISTENTE');
+    this.cerrarEjercicio(ejercicioId);
+  }
+
   private exigirEmpresa(empresaId: string): void {
     if (this.db.prepare('SELECT 1 FROM empresas WHERE id = ?').get(empresaId) === undefined)
       throw new ErrorContable('EMPRESA_INEXISTENTE');

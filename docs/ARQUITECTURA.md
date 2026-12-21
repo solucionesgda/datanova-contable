@@ -103,3 +103,18 @@ conceptos de la declaración jurada.
 - El sistema sugiere pares (mismo sentido e importe, fechas a 5 días o menos, la más cercana primero) y la
   persona confirma cada uno. Una conciliación se deshace agregando una fila en `conciliaciones_anuladas`.
 - El estado muestra saldo según libros, saldo según extracto, diferencia y las partidas pendientes de cada lado.
+
+## API y pantallas
+
+- `src/main.ts` valida el entorno, migra la base y levanta Fastify en `CONTABLE_HOST:CONTABLE_PORT` (por defecto
+  `127.0.0.1:8790`). Otra interfaz exige `CONTABLE_PERMITIR_RED=true`, como en fiscal.
+- Todas las rutas `/v1` piden `X-API-Key` (comparación en tiempo constante). No se loguean cuerpos, claves ni
+  query strings.
+- Las rutas de datos cuelgan de `/v1/empresas/:empresaId/…`: ejercicios, cuentas, asientos (y su anulación),
+  diario, mayor, sumas y saldos, reglas de ventas y compras, importación desde fiscal, IVA ventas y compras,
+  posición de IVA, compras y tesorería (cuentas, movimientos, extracto, conciliación).
+- Errores: `400 VALIDACION`, `401 NO_AUTENTICADO`, `404` (`EMPRESA_INEXISTENTE`, `NO_ENCONTRADO`…), `409 DUPLICADO`,
+  `422 RECHAZADO` con el `motivo` del dominio, `502 FISCAL_NO_DISPONIBLE`.
+- Las pantallas son archivos estáticos sin datos adentro; piden la clave y la guardan solo en la pestaña
+  (`sessionStorage`). Escriben todo con `textContent` y se sirven con `Content-Security-Policy: default-src 'self'`.
+  Los importes se manejan como texto: los totales del asiento manual se suman en centavos enteros (`BigInt`).
