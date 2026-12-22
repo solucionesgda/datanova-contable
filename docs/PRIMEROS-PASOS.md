@@ -30,6 +30,18 @@ npm start
 
 y abrir `http://127.0.0.1:8790` en el navegador de esa misma PC.
 
+### En Windows: ícono en el escritorio
+
+Con el `.env` listo, un solo comando deja todo andando:
+
+```
+cd $HOME\datanova-contable; powershell -ExecutionPolicy Bypass -File scripts\windows\instalar.ps1
+```
+
+Crea en el escritorio **Mis cuentas** (abre la app) y **Actualizar Mis cuentas** (instala la última versión), y hace
+que los servicios arranquen solos al prender la PC. Al entrar podés tildar "Recordarme en esta PC" para no escribir
+la clave cada vez; hacelo solo si nadie más usa tu usuario de Windows.
+
 ## 2. Empezar (una sola vez)
 
 Escribí la clave, poné tu CUIT y tu nombre, y tocá **Empezar**. Queda todo listo: categorías de gastos del

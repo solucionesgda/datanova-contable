@@ -1,7 +1,9 @@
 // Screens of datanova-contable. Plain browser JavaScript, no build step. Every value that comes from the
 // API is written with textContent (never innerHTML). Amounts are handled as text: no floats anywhere.
 
-const estado = { clave: sessionStorage.getItem('clave') ?? '', empresa: '', cuentas: [], tesoreria: [] };
+// The key lives in this tab only, unless the person asked to keep it on this PC.
+const claveGuardada = () => sessionStorage.getItem('clave') ?? localStorage.getItem('clave') ?? '';
+const estado = { clave: claveGuardada(), empresa: '', cuentas: [], tesoreria: [] };
 const $ = (id) => document.getElementById(id);
 
 // ---------------------------------------------------------------- helpers
@@ -211,6 +213,7 @@ const pantalla = (...hijos) =>
 function salir() {
   estado.clave = '';
   sessionStorage.removeItem('clave');
+  localStorage.removeItem('clave');
   $('menu').hidden = true;
   $('empresa-barra').hidden = true;
   $('sesion').hidden = false;
@@ -222,6 +225,8 @@ async function entrar() {
   const empresas = await intentar(() => api('GET', '/empresas'));
   if (empresas === undefined) return;
   sessionStorage.setItem('clave', estado.clave);
+  if ($('recordar').checked) localStorage.setItem('clave', estado.clave);
+  $('clave').value = '';
   $('sesion').hidden = true;
   $('empresa-barra').hidden = false;
   $('menu').hidden = false;
