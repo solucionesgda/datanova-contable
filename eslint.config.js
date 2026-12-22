@@ -34,6 +34,10 @@ export default defineConfig(
       globals: {
         document: 'readonly',
         sessionStorage: 'readonly',
+        localStorage: 'readonly',
+        createImageBitmap: 'readonly',
+        FileReader: 'readonly',
+        URL: 'readonly',
         fetch: 'readonly',
         Node: 'readonly',
         setTimeout: 'readonly',

@@ -117,6 +117,19 @@ tiene uso.
 
 **Respuesta:**
 
+## 8. Gastos personales en la misma contabilidad [TODO(confirmar)]
+
+**Contexto:** la pantalla de inicio permite anotar gastos personales (súper, comida, salidas…) junto a los del
+negocio, para ver en un solo lugar en qué se va la plata.
+
+**Pregunta:** ¿conviene registrarlos como retiros del titular (patrimonio neto) en vez de egresos, para que el
+resultado del negocio no los incluya?
+
+**Decisión por defecto (sin contador):** se registran como egresos en un grupo aparte, "5.9 Gastos personales",
+así la pantalla los muestra separados de los del negocio. **Revisar con un profesional.**
+
+**Respuesta:**
+
 ## Para revisar con un profesional
 
 Ordenado por importancia. Nada de esto impide usar el sistema hoy.
@@ -129,5 +142,6 @@ Ordenado por importancia. Nada de esto impide usar el sistema hoy.
    amortización, que el sistema no calcula.
 4. **Cierre del ejercicio**: cómo pasar el resultado del año a Resultados no asignados (3.2.01) y los retiros del
    titular (3.2.02). Hoy se hace con un asiento manual.
-5. **Si la empresa cambia al régimen general (responsable inscripto)**: harán falta cuentas de IVA débito y
+5. **Gastos personales** (punto 8): si conviene pasarlos a retiros del titular.
+6. **Si la empresa cambia al régimen general (responsable inscripto)**: harán falta cuentas de IVA débito y
    crédito fiscal y una nueva versión de las reglas, y retomar los puntos 5 y 7.

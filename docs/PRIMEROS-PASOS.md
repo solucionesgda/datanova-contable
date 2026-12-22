@@ -30,31 +30,27 @@ npm start
 
 y abrir `http://127.0.0.1:8790` en el navegador de esa misma PC.
 
-## 2. Preparar la empresa (una sola vez)
+## 2. Empezar (una sola vez)
 
-1. Escribir la clave y crear la empresa con su CUIT y razón social.
-2. En **Configuración**, tocar **Cargar plan modelo para monotributista**. Carga de una vez el plan de cuentas,
-   las reglas para las facturas de venta y para las compras, una caja y un banco.
-3. En **Configuración → Ejercicios**, abrir el ejercicio del año (por ejemplo del 1/1 al 31/12).
-4. Opcional: registrar en **Asiento manual** el saldo inicial, por ejemplo lo que hay en el banco (debe Banco
-   cuenta corriente / haber Aportes del titular).
+Escribí la clave, poné tu CUIT y tu nombre, y tocá **Empezar**. Queda todo listo: categorías de gastos del
+negocio y personales, efectivo, banco, billetera virtual y tarjeta, y el año abierto.
+
+Si ya tenías un espacio creado de antes, en **Inicio** aparece un botón para sumar las categorías personales.
 
 ## 3. El día a día
 
-- **Ventas**: tocar **Importar desde fiscal**. Cada factura y nota de crédito C autorizada genera sola su asiento
-  (Deudores por ventas contra Servicios). Se puede tocar las veces que se quiera: nunca duplica.
-- **Cobros**: en **Tesorería**, registrar el cobro (Banco o Caja contra Deudores por ventas).
-- **Compras y gastos**: en **Compras**, cargar la factura del proveedor con sus importes. Si es un gasto puntual,
-  elegir la cuenta (por ejemplo Internet, hosting y dominios). Después registrar el pago en **Tesorería**.
-- **Monotributo y otros impuestos**: un pago en **Tesorería** contra la cuenta Monotributo (5.3.01).
-- **Banco**: una vez por mes, pegar el extracto en **Tesorería** y conciliar con las sugerencias.
-- **Ver cómo vamos**: en **Libros**, el balance de sumas y saldos muestra cuánto se facturó, cuánto se gastó y
-  cuánto hay en caja y bancos.
+- **Anotar un gasto** (pantalla **Inicio**): cuánto, en qué, con qué pagaste y, si querés, la foto o el PDF del
+  ticket. Las fotos se achican solas antes de guardarse.
+- **Ver en qué gastaste**: en la misma pantalla, el total del mes y una barra por categoría. Con las flechas
+  cambiás de mes.
+- **Lo que entra**: tus facturas de fiscal se traen desde **Modo contador → Ventas → Importar desde fiscal**.
+- **Modo contador**: el botón de la derecha muestra las pantallas contables (libros, compras con IVA, tesorería,
+  conciliación). Todo lo que anotás en Inicio también está ahí, como asientos.
 
 ## 4. Si algo se cargó mal
 
-Nada se borra. Un asiento equivocado se **anula** (el sistema agrega el contraasiento) y se carga de nuevo bien.
-Una compra mal cargada se anula desde **Compras**.
+Nada se borra. Un gasto mal anotado se **anula** desde la lista de Inicio (queda tachado) y se anota de nuevo bien. Por
+detrás, el sistema agrega un contraasiento.
 
 ## 5. Qué no hace todavía
 

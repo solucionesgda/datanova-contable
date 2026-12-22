@@ -18,6 +18,9 @@ import { ErrorFuenteFiscal } from '../integracion/fuente-fiscal.js';
 import { importarDesdeFiscal } from '../integracion/importador.js';
 import { MODELOS, buscarModelo } from '../contable/modelos.js';
 import { cargarModelo } from '../db/cargar-modelo.js';
+import { GASTOS_PERSONALES } from '../contable/modelos.js';
+import { resumenGastos } from '../contable/gastos.js';
+import { RepositorioGastos } from '../db/repositorio-gastos.js';
 
 /*
  * Local HTTP API (/v1) and the web screens (/). Every /v1 route needs the X-API-Key header. Bodies, keys and
@@ -142,6 +145,17 @@ const Esquemas = {
     }),
   ),
   conciliacion: z.object({ extractoLineaId: z.uuid(), asientoId: z.uuid(), orden: z.number().int().min(0) }),
+  gasto: z.object({
+    fecha: Fecha,
+    importe: Importe.refine((v) => v !== '0.00', 'must be more than zero'),
+    categoria: z.string().min(1),
+    medio: z.string().min(1),
+    detalle: z.string().max(200).default(''),
+    // Receipt as base64 (photo or PDF). Its real type is checked by content in the repository.
+    adjunto: z
+      .object({ nombre: z.string().trim().min(1).max(200), base64: z.base64().max(12 * 1024 * 1024) })
+      .optional(),
+  }),
 };
 
 const huella = (s: string): Buffer => createHash('sha256').update(s).digest();
@@ -175,6 +189,7 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
   const integracion = new RepositorioIntegracion(o.db);
   const compras = new RepositorioCompras(o.db, contable);
   const tesoreria = new RepositorioTesoreria(o.db, contable);
+  const gastos = new RepositorioGastos(o.db, contable);
   const clave = huella(o.apiKey);
 
   // Screens: static files, no data inside; every data call from the page goes to /v1 with the key.
@@ -184,7 +199,7 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
     app.get(ruta, (_req, reply) =>
       reply
         .header('content-type', tipo)
-        .header('content-security-policy', "default-src 'self'; frame-ancestors 'none'")
+        .header('content-security-policy', "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
         .header('x-content-type-options', 'nosniff')
         .send(contenido),
     );
@@ -224,10 +239,11 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
     req: FastifyRequest,
     empresaId: string,
   ) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
-  const ruta = (metodo: 'GET' | 'POST', url: string, f: Manejador): void => {
+  const ruta = (metodo: 'GET' | 'POST', url: string, f: Manejador, bodyLimit?: number): void => {
     app.route({
       method: metodo,
       url: `/v1/empresas/:empresaId${url}`,
+      ...(bodyLimit === undefined ? {} : { bodyLimit }),
       handler: async (req, reply) => {
         const { empresaId } = req.params as { empresaId: string };
         if (!contable.existeEmpresa(empresaId)) fallar(404, 'EMPRESA_INEXISTENTE');
@@ -257,6 +273,52 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
     cargarModelo(o.db, { contable, integracion, compras, tesoreria }, e, modelo);
     return ok({ cuentas: contable.planDeCuentas(e).cuentas, tesoreria: tesoreria.cuentas(e) }, 201);
   });
+  ruta('POST', '/gastos-personales', (_req, e) => {
+    const existentes = new Set(contable.planDeCuentas(e).cuentas.map((c) => c.codigo));
+    const nuevas = GASTOS_PERSONALES.filter((c) => !existentes.has(c.codigo));
+    if (nuevas.length > 0) contable.agregarCuentas(e, nuevas);
+    return ok(contable.planDeCuentas(e).cuentas, 201);
+  });
+
+  // ---- gastos rápidos (pantalla de inicio)
+  ruta(
+    'POST',
+    '/gastos',
+    (req, e) => {
+      const { adjunto, ...g } = leer(Esquemas.gasto, req.body);
+      return resultado(
+        gastos.registrar(
+          e,
+          g,
+          adjunto === undefined
+            ? undefined
+            : { nombre: adjunto.nombre, datos: Buffer.from(adjunto.base64, 'base64') },
+        ),
+      );
+    },
+    16 * 1024 * 1024,
+  );
+  ruta('GET', '/gastos', (req, e) => {
+    const p = periodo(req);
+    return ok(gastos.gastos(e, p.desde, p.hasta));
+  });
+  ruta('POST', '/gastos/:gastoId/anulacion', (req, e) => resultado(gastos.anular(e, param(req, 'gastoId'))));
+  ruta('GET', '/resumen', (req, e) => {
+    const p = periodo(req);
+    return ok(resumenGastos(contable.planDeCuentas(e), contable.asientos(e, p.desde, p.hasta)));
+  });
+  app.get('/v1/empresas/:empresaId/gastos/:gastoId/adjunto', (req, reply) => {
+    const { empresaId, gastoId } = req.params as { empresaId: string; gastoId: string };
+    const a = gastos.adjunto(empresaId, gastoId);
+    if (a === undefined) return reply.status(404).send({ codigo: 'ADJUNTO_INEXISTENTE' });
+    return reply
+      .header('content-type', a.tipo)
+      .header('content-disposition', 'inline')
+      .header('content-security-policy', "default-src 'none'; sandbox")
+      .header('x-content-type-options', 'nosniff')
+      .send(a.datos);
+  });
+
   ruta('GET', '/ejercicios', (_req, e) => ok(contable.ejercicios(e)));
   ruta('POST', '/ejercicios', (req, e) =>
     ok({ id: contable.abrirEjercicio(e, leer(Esquemas.ejercicio, req.body)) }, 201),

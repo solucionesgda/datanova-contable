@@ -62,7 +62,7 @@ describe('API /v1', () => {
       expect(res.statusCode).toBe(200);
       expect(res.headers['content-security-policy']).toContain("default-src 'self'");
     }
-    expect((await app.inject({ method: 'GET', url: '/' })).body).toContain('Datanova Contable');
+    expect((await app.inject({ method: 'GET', url: '/' })).body).toContain('Mis cuentas');
   });
 
   it('runs the books end to end: entry, journal, ledger, trial balance and reversal', async () => {
@@ -220,7 +220,7 @@ describe('API /v1', () => {
     expect(r.status).toBe(201);
     expect((await llamar('GET', `${base}/reglas-ventas`)).body).toMatchObject({ contrapartida: '1.2.01' });
     expect((await llamar('GET', `${base}/reglas-compras`)).body).toMatchObject({ contrapartida: '2.1.01' });
-    expect((await llamar('GET', `${base}/tesoreria/cuentas`)).body).toHaveLength(2);
+    expect((await llamar('GET', `${base}/tesoreria/cuentas`)).body).toHaveLength(3);
 
     const otra = await llamar('POST', `${base}/modelo`, { modelo: 'monotributo-servicios' });
     expect(otra).toMatchObject({ status: 409, body: { codigo: 'PLAN_YA_CARGADO' } });
@@ -251,6 +251,61 @@ describe('API /v1', () => {
     const r = await llamar('POST', `/v1/empresas/${id}/modelo`, { modelo: 'monotributo-servicios' });
     expect(r.status).toBe(409);
     expect((await llamar('GET', `/v1/empresas/${id}/tesoreria/cuentas`)).body).toEqual([]);
+  });
+  it('loads expenses from the home screen, with the receipt, and summarizes the month', async () => {
+    const e = await llamar('POST', '/v1/empresas', { cuit: '20000000001', razonSocial: 'Prueba' });
+    const base = `/v1/empresas/${e.body.id as string}`;
+    await llamar('POST', `${base}/modelo`, { modelo: 'monotributo-servicios' });
+    await llamar('POST', `${base}/ejercicios`, { inicio: '2026-01-01', cierre: '2026-12-31' });
+    const pdf = Buffer.from('%PDF-1.4 ticket').toString('base64');
+    const g = await llamar('POST', `${base}/gastos`, {
+      fecha: '2026-12-05',
+      importe: '15000.00',
+      categoria: '5.9.01',
+      medio: '1.1.01',
+      detalle: 'Súper',
+      adjunto: { nombre: 'ticket.pdf', base64: pdf },
+    });
+    expect(g.status).toBe(201);
+    const id = (g.body as unknown as { valor: { id: string } }).valor.id;
+    expect(
+      (
+        await llamar('POST', `${base}/gastos`, {
+          fecha: '2026-12-05',
+          importe: '0.00',
+          categoria: '5.9.01',
+          medio: '1.1.01',
+        })
+      ).status,
+    ).toBe(400);
+
+    const adj = await app.inject({
+      method: 'GET',
+      url: `${base}/gastos/${id}/adjunto`,
+      headers: { 'x-api-key': CLAVE },
+    });
+    expect(adj.headers['content-type']).toBe('application/pdf');
+    expect(adj.headers['content-security-policy']).toContain('sandbox');
+    expect(adj.body).toBe('%PDF-1.4 ticket');
+    expect((await app.inject({ method: 'GET', url: `${base}/gastos/${id}/adjunto` })).statusCode).toBe(401);
+
+    const r = await llamar('GET', `${base}/resumen?desde=2026-12-01&hasta=2026-12-31`);
+    expect(r.body).toMatchObject({
+      gastos: '15000.00',
+      porCategoria: [{ codigo: '5.9.01', total: '15000.00' }],
+    });
+    expect((await llamar('POST', `${base}/gastos/${id}/anulacion`)).status).toBe(201);
+    expect((await llamar('GET', `${base}/resumen?desde=2026-12-01&hasta=2026-12-31`)).body).toMatchObject({
+      gastos: '0.00',
+    });
+  });
+
+  it('adds the personal categories to an existing chart only once', async () => {
+    const id = await prepararEmpresa();
+    const primera = await llamar('POST', `/v1/empresas/${id}/gastos-personales`);
+    expect(primera.status).toBe(201);
+    const segunda = await llamar('POST', `/v1/empresas/${id}/gastos-personales`);
+    expect(segunda.body).toHaveLength(primera.body.length);
   });
 });
 

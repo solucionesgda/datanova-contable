@@ -29,6 +29,25 @@ const c = (codigo: string, nombre: string, tipo: Cuenta['tipo'], imputable = tru
 });
 
 /**
+ * Personal spending categories, for a one-person business where the owner tracks everything in one place.
+ * They hang from "5.9 Gastos personales" so the home screen can show them apart from business expenses.
+ * TODO(confirmar): un profesional podría preferir registrarlos como retiros del titular (patrimonio neto) en
+ * vez de egresos (CONSULTAS-CONTADOR, punto 8).
+ */
+export const GASTOS_PERSONALES: readonly Cuenta[] = [
+  c('5.9', 'Gastos personales', 'RESULTADO_NEGATIVO', false),
+  c('5.9.01', 'Supermercado', 'RESULTADO_NEGATIVO'),
+  c('5.9.02', 'Comida afuera y delivery', 'RESULTADO_NEGATIVO'),
+  c('5.9.03', 'Casa y servicios', 'RESULTADO_NEGATIVO'),
+  c('5.9.04', 'Transporte y combustible', 'RESULTADO_NEGATIVO'),
+  c('5.9.05', 'Salud', 'RESULTADO_NEGATIVO'),
+  c('5.9.06', 'Salidas y ocio', 'RESULTADO_NEGATIVO'),
+  c('5.9.07', 'Ropa', 'RESULTADO_NEGATIVO'),
+  c('5.9.08', 'Educación', 'RESULTADO_NEGATIVO'),
+  c('5.9.09', 'Otros gastos personales', 'RESULTADO_NEGATIVO'),
+];
+
+/**
  * Monotributista that sells services (software, support). Sales come from fiscal as Factura C / Nota de
  * Crédito C, which carry no IVA, so `ivaPorAlicuota` is empty on purpose: a comprobante with IVA stops the
  * import instead of being booked to a guessed account.
@@ -91,6 +110,7 @@ export const MODELO_MONOTRIBUTO_SERVICIOS: ModeloEmpresa = {
     c('5.3.01', 'Monotributo', 'RESULTADO_NEGATIVO'),
     c('5.3.02', 'Ingresos brutos', 'RESULTADO_NEGATIVO'),
     c('5.3.03', 'Otros impuestos y tasas', 'RESULTADO_NEGATIVO'),
+    ...GASTOS_PERSONALES,
   ],
   reglasVentas: {
     contrapartida: '1.2.01',
@@ -111,6 +131,7 @@ export const MODELO_MONOTRIBUTO_SERVICIOS: ModeloEmpresa = {
   tesoreria: [
     { nombre: 'Caja', tipo: 'CAJA', cuentaCodigo: '1.1.01' },
     { nombre: 'Banco', tipo: 'BANCO', cuentaCodigo: '1.1.02' },
+    { nombre: 'Billetera virtual', tipo: 'BANCO', cuentaCodigo: '1.1.03' },
   ],
 };
 

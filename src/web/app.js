@@ -63,11 +63,19 @@ const MENSAJES = {
   NO_AUTENTICADO: 'La clave no es correcta.',
   DUPLICADO: 'Eso ya estaba cargado.',
   VALIDACION: 'Hay datos incompletos o con formato incorrecto.',
+  CATEGORIA_INVALIDA: 'Elegí en qué gastaste.',
+  MEDIO_INVALIDO: 'Elegí con qué pagaste.',
+  ADJUNTO_INVALIDO: 'El ticket tiene que ser una foto (JPG, PNG o WEBP) o un PDF de hasta 8 MB.',
 };
 
 function explicar(cuerpo) {
   if (cuerpo === null || typeof cuerpo !== 'object') return 'Error desconocido';
-  const clave = [cuerpo.codigo, cuerpo.motivo?.codigo, cuerpo.motivo?.tipo].find((c) => MENSAJES[c]);
+  const clave = [
+    cuerpo.codigo,
+    cuerpo.motivo?.codigo,
+    cuerpo.motivo?.tipo,
+    ...(cuerpo.motivo?.errores ?? []).map((x) => x.codigo),
+  ].find((c) => MENSAJES[c]);
   if (clave) return `${MENSAJES[clave]} (${clave})`;
   const partes = [cuerpo.codigo];
   const m = cuerpo.motivo;
@@ -150,7 +158,11 @@ function tabla(columnas, filas, claseFila) {
   );
 }
 
-const hoy = () => new Date().toISOString().slice(0, 10);
+/** Today in the PC's own time zone (toISOString alone is UTC: after 21 h in Argentina it is already tomorrow). */
+const hoy = () => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
 const inicioDeAnio = () => `${hoy().slice(0, 4)}-01-01`;
 
 function periodo(alCambiar) {
@@ -172,7 +184,8 @@ function selectorCuenta(soloImputables = true, valor = '') {
   );
 }
 
-const pantalla = (...hijos) => $('contenido').replaceChildren(...hijos);
+const pantalla = (...hijos) =>
+  $('contenido').replaceChildren(...hijos.filter((h) => h !== null && h !== undefined));
 
 // ---------------------------------------------------------------- sesión y empresa
 
@@ -199,7 +212,7 @@ async function entrar() {
   if (!empresas.some((e) => e.id === estado.empresa)) estado.empresa = empresas[0].id;
   sel.value = estado.empresa;
   await cargarEmpresa();
-  mostrar('libros');
+  mostrar('inicio');
 }
 
 async function cargarEmpresa() {
@@ -208,45 +221,489 @@ async function cargarEmpresa() {
   estado.tesoreria = (await intentar(() => api('GET', deEmpresa('/tesoreria/cuentas')))) ?? [];
 }
 
+/** Loads the starter model and opens the current calendar year, so the home screen works right away. */
+async function prepararEmpresaNueva() {
+  const r = await intentar(() => api('POST', deEmpresa('/modelo'), { modelo: 'monotributo-servicios' }));
+  if (!r) return false;
+  const anio = hoy().slice(0, 4);
+  await intentar(() =>
+    api('POST', deEmpresa('/ejercicios'), { inicio: `${anio}-01-01`, cierre: `${anio}-12-31` }),
+  );
+  return true;
+}
+
 function vistaNuevaEmpresa() {
-  const cuit = el('input', { placeholder: '11 dígitos', maxlength: 11 });
-  const razon = el('input', { size: 40 });
+  const cuit = el('input', { placeholder: '11 dígitos', maxlength: 11, inputmode: 'numeric' });
+  const razon = el('input', { size: 40, placeholder: 'Tu nombre o el de tu negocio' });
   const primeraVez = $('empresa').options.length === 0;
   pantalla(
-    el('h2', {}, primeraVez ? 'Bienvenido: empecemos por tu empresa' : 'Nueva empresa'),
-    ...(primeraVez
-      ? [
-          el(
-            'p',
-            { class: 'ayuda' },
-            'Son tres pasos: 1) completá el CUIT y la razón social y tocá Crear; 2) en Configuración, tocá "Cargar plan modelo para monotributista"; 3) ahí mismo, abrí el ejercicio del año.',
-          ),
-        ]
-      : []),
+    el('h2', { class: 'titulo-grande' }, primeraVez ? '¡Hola! Empecemos' : 'Nuevo espacio'),
+    el(
+      'p',
+      { class: 'ayuda' },
+      'Con tu CUIT y tu nombre ya queda todo listo: categorías de gastos (del negocio y personales), efectivo, banco y billetera, y el año abierto.',
+    ),
     el(
       'div',
       { class: 'tarjeta' },
-      el('div', { class: 'fila' }, el('label', {}, 'CUIT', cuit), el('label', {}, 'Razón social', razon)),
+      el('div', { class: 'fila' }, el('label', {}, 'CUIT', cuit), el('label', {}, 'Nombre', razon)),
       el(
         'button',
         {
           type: 'button',
           onclick: async () => {
-            const r = await intentar(
-              () => api('POST', '/empresas', { cuit: cuit.value.trim(), razonSocial: razon.value }),
-              'Empresa creada',
+            const r = await intentar(() =>
+              api('POST', '/empresas', { cuit: cuit.value.trim(), razonSocial: razon.value }),
             );
-            if (r) {
-              estado.empresa = r.id;
-              await entrar();
-              mostrar('configuracion');
-            }
+            if (!r) return;
+            estado.empresa = r.id;
+            if (await prepararEmpresaNueva()) avisar('¡Listo! Ya podés cargar tus gastos.');
+            await entrar();
           },
         },
-        'Crear',
+        'Empezar',
       ),
     ),
   );
+}
+
+// ---------------------------------------------------------------- inicio (gastos)
+
+const MESES = [
+  'enero',
+  'febrero',
+  'marzo',
+  'abril',
+  'mayo',
+  'junio',
+  'julio',
+  'agosto',
+  'septiembre',
+  'octubre',
+  'noviembre',
+  'diciembre',
+];
+const nombreMes = (m) => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+const finDeMes = (m) => {
+  const [a, mm] = m.split('-').map(Number);
+  return `${m}-${String(new Date(a, mm, 0).getDate()).padStart(2, '0')}`;
+};
+const moverMes = (m, delta) => {
+  const [a, mm] = m.split('-').map(Number);
+  const d = new Date(a, mm - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+const centavos = (t) => BigInt(t.replace('-', '').replace('.', '')) * (t.startsWith('-') ? -1n : 1n);
+const signoPesos = (t) => `$ ${verImporte(t)}`;
+
+/** Expense categories (leaf expense accounts) grouped by their parent, in chart order. */
+function categoriasDeGasto() {
+  const grupos = new Map();
+  for (const c of estado.cuentas) {
+    if (!c.imputable || c.tipo !== 'RESULTADO_NEGATIVO') continue;
+    const padre = c.codigo.split('.').slice(0, -1).join('.');
+    const grupo = estado.cuentas.find((x) => x.codigo === padre)?.nombre ?? 'Gastos';
+    if (!grupos.has(grupo)) grupos.set(grupo, []);
+    grupos.get(grupo).push(c);
+  }
+  // Personal spending first: it is what a person loads most.
+  return [...grupos].sort(([a], [b]) => (a === 'Gastos personales' ? -1 : b === 'Gastos personales' ? 1 : 0));
+}
+
+/** Ways to pay: cash and bank accounts, plus credit cards (liability accounts named "tarjeta"). */
+function mediosDePago() {
+  const medios = estado.tesoreria.map((t) => ({ codigo: t.cuentaCodigo, nombre: t.nombre }));
+  for (const c of estado.cuentas)
+    if (c.imputable && c.tipo === 'PASIVO' && /tarjeta/i.test(c.nombre))
+      medios.push({ codigo: c.codigo, nombre: 'Tarjeta de crédito' });
+  return medios;
+}
+
+/** Row of toggle chips; returns the node and a getter for the chosen value. */
+function chips(opciones, alElegir) {
+  let elegido = '';
+  const botones = opciones.map((o) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'chip',
+        'aria-pressed': 'false',
+        onclick: (ev) => {
+          elegido = o.codigo;
+          for (const b of botones) b.setAttribute('aria-pressed', String(b === ev.currentTarget));
+          alElegir?.(o);
+        },
+      },
+      o.nombre,
+    ),
+  );
+  return {
+    nodo: el('div', { class: 'chips' }, botones),
+    valor: () => elegido,
+    limpiar: () => {
+      elegido = '';
+      for (const b of botones) b.setAttribute('aria-pressed', 'false');
+    },
+  };
+}
+
+/** Photos are shrunk in the browser (max 1600 px, JPEG) so a phone picture fits easily; PDFs go as they are. */
+async function prepararTicket(archivo) {
+  let blob = archivo;
+  if (archivo.type.startsWith('image/')) {
+    const img = await createImageBitmap(archivo);
+    const escala = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const lienzo = document.createElement('canvas');
+    lienzo.width = Math.round(img.width * escala);
+    lienzo.height = Math.round(img.height * escala);
+    lienzo.getContext('2d').drawImage(img, 0, 0, lienzo.width, lienzo.height);
+    blob = await new Promise((ok) => lienzo.toBlob(ok, 'image/jpeg', 0.82));
+  }
+  const datos = await new Promise((ok, mal) => {
+    const lector = new FileReader();
+    lector.onload = () => ok(String(lector.result).split(',')[1] ?? '');
+    lector.onerror = mal;
+    lector.readAsDataURL(blob);
+  });
+  return { nombre: archivo.name || 'ticket', base64: datos };
+}
+
+async function verTicket(gasto, contenedor) {
+  const res = await fetch(`/v1${deEmpresa(`/gastos/${gasto.id}/adjunto`)}`, {
+    headers: { 'x-api-key': estado.clave },
+  });
+  if (!res.ok) return avisar('No se pudo abrir el ticket', 'mal');
+  const url = URL.createObjectURL(await res.blob());
+  contenedor.replaceChildren(
+    el(
+      'div',
+      { class: 'tarjeta ticket' },
+      el(
+        'div',
+        { class: 'fila' },
+        el('strong', {}, gasto.detalle || 'Ticket'),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'secundario',
+            onclick: () => {
+              URL.revokeObjectURL(url);
+              contenedor.replaceChildren();
+            },
+          },
+          'Cerrar',
+        ),
+      ),
+      gasto.adjunto === 'application/pdf'
+        ? el('a', { href: url, target: '_blank', rel: 'noopener' }, 'Abrir el PDF')
+        : el('img', { src: url, alt: `Ticket: ${gasto.detalle || 'gasto'}` }),
+    ),
+  );
+  contenedor.scrollIntoView({ behavior: 'smooth' });
+}
+
+function vistaInicio() {
+  let mes = hoy().slice(0, 7);
+  const tituloMes = el('h2', { class: 'titulo-grande' });
+  const tiles = el('div', { class: 'tiles' });
+  const barras = el('div');
+  const lista = el('div');
+  const visor = el('div');
+
+  // ---- quick expense form
+  const monto = el('input', {
+    class: 'monto',
+    inputmode: 'decimal',
+    placeholder: '0,00',
+    autocomplete: 'off',
+  });
+  const categorias = categoriasDeGasto();
+  let elegirCategoria;
+  const gruposNodo = el('div');
+  const todas = categorias.flatMap(([, cs]) => cs);
+  {
+    const c = chips(todas);
+    elegirCategoria = c;
+    // Same chips, shown under their group names.
+    const porCodigo = new Map(todas.map((x, i) => [x.codigo, c.nodo.children[i]]));
+    gruposNodo.append(
+      ...categorias.map(([grupo, cs]) =>
+        el(
+          'div',
+          { class: 'grupo' },
+          el('span', { class: 'grupo-nombre' }, grupo),
+          el(
+            'div',
+            { class: 'chips' },
+            cs.map((x) => porCodigo.get(x.codigo)),
+          ),
+        ),
+      ),
+    );
+  }
+  const medios = mediosDePago();
+  const medio = chips(medios);
+  if (medios.length > 0) medio.nodo.firstChild.click();
+  const fecha = el('input', { type: 'date', value: hoy() });
+  const detalle = el('input', { size: 30, maxlength: 200, placeholder: 'Ej.: compra semanal' });
+  const ticket = el('input', { type: 'file', accept: 'image/*,application/pdf' });
+  const guardar = el('button', { type: 'button', class: 'grande' }, 'Guardar gasto');
+  guardar.addEventListener('click', async () => {
+    const importe = leerImporte(monto.value);
+    if (importe === null || importe === '0.00') return avisar('Escribí cuánto gastaste', 'mal');
+    if (!elegirCategoria.valor()) return avisar('Elegí en qué gastaste', 'mal');
+    if (!medio.valor()) return avisar('Elegí con qué pagaste', 'mal');
+    guardar.disabled = true;
+    try {
+      const archivo = ticket.files?.[0];
+      const adjunto = archivo ? await prepararTicket(archivo) : undefined;
+      const r = await intentar(
+        () =>
+          api('POST', deEmpresa('/gastos'), {
+            fecha: fecha.value,
+            importe,
+            categoria: elegirCategoria.valor(),
+            medio: medio.valor(),
+            detalle: detalle.value,
+            ...(adjunto ? { adjunto } : {}),
+          }),
+        `Gasto de ${signoPesos(importe)} guardado`,
+      );
+      if (r) {
+        monto.value = '';
+        detalle.value = '';
+        ticket.value = '';
+        elegirCategoria.limpiar();
+        mes = fecha.value.slice(0, 7);
+        void refrescar();
+        monto.focus();
+      }
+    } finally {
+      guardar.disabled = false;
+    }
+  });
+
+  const refrescar = async () => {
+    tituloMes.textContent = nombreMes(mes);
+    const q = `desde=${mes}-01&hasta=${finDeMes(mes)}`;
+    const [resumen, gastos] = await Promise.all([
+      intentar(() => api('GET', deEmpresa(`/resumen?${q}`))),
+      intentar(() => api('GET', deEmpresa(`/gastos?${q}`))),
+    ]);
+    if (!resumen || !gastos) return;
+    const negativa = resumen.diferencia.startsWith('-');
+    const sinIngresos = resumen.ingresos === '0.00';
+    tiles.replaceChildren(
+      el('div', { class: 'tile' }, el('span', {}, 'Entró'), el('strong', {}, signoPesos(resumen.ingresos))),
+      el('div', { class: 'tile' }, el('span', {}, 'Gastaste'), el('strong', {}, signoPesos(resumen.gastos))),
+      sinIngresos
+        ? el(
+            'div',
+            { class: 'tile' },
+            el('span', {}, 'Lo que entra'),
+            el(
+              'small',
+              { class: 'ayuda' },
+              'Tus facturas aparecen acá cuando las traés desde fiscal (Modo contador → Ventas).',
+            ),
+          )
+        : el(
+            'div',
+            { class: 'tile' },
+            el('span', {}, negativa ? 'Gastaste de más' : 'Te queda'),
+            el(
+              'strong',
+              { class: negativa ? 'negativo' : '' },
+              signoPesos(resumen.diferencia.replace('-', '')),
+            ),
+          ),
+    );
+    // One series, so one color and no legend; each bar is labeled with its name and amount.
+    const max = resumen.porCategoria.reduce((m, c) => (centavos(c.total) > m ? centavos(c.total) : m), 0n);
+    const total = centavos(resumen.gastos);
+    barras.replaceChildren(
+      resumen.porCategoria.length === 0
+        ? el('p', { class: 'ayuda' }, 'Todavía no hay gastos este mes.')
+        : el(
+            'ul',
+            { class: 'barras' },
+            resumen.porCategoria.map((c) => {
+              const v = centavos(c.total);
+              const ancho = max > 0n && v > 0n ? Number((v * 1000n) / max) / 10 : 0;
+              const pct = total > 0n && v > 0n ? Number((v * 1000n) / total) / 10 : 0;
+              const barra = el('span', { class: 'barra' });
+              barra.style.setProperty('--ancho', `${ancho}%`);
+              return el(
+                'li',
+                {
+                  title: `${c.nombre} (${c.grupo}): ${signoPesos(c.total)}, ${String(pct).replace('.', ',')}% del mes`,
+                },
+                el('span', { class: 'barra-nombre' }, c.nombre),
+                el('span', { class: 'barra-pista' }, barra),
+                el('span', { class: 'barra-valor' }, signoPesos(c.total)),
+                el('span', { class: 'barra-pct' }, `${String(pct).replace('.', ',')}%`),
+              );
+            }),
+          ),
+    );
+    const nombre = (codigo) =>
+      medios.find((m) => m.codigo === codigo)?.nombre ??
+      estado.cuentas.find((c) => c.codigo === codigo)?.nombre ??
+      codigo;
+    lista.replaceChildren(
+      gastos.length === 0
+        ? el('p', { class: 'ayuda' }, 'Los gastos que cargues van a aparecer acá.')
+        : el(
+            'ul',
+            { class: 'movimientos' },
+            gastos.map((g) => {
+              const anular = el('button', { type: 'button', class: 'secundario chico' }, 'Anular');
+              anular.addEventListener('click', async () => {
+                if (anular.dataset.confirmar !== 'si') {
+                  anular.dataset.confirmar = 'si';
+                  anular.textContent = '¿Seguro? Tocá de nuevo';
+                  return;
+                }
+                if (
+                  await intentar(() => api('POST', deEmpresa(`/gastos/${g.id}/anulacion`)), 'Gasto anulado')
+                )
+                  void refrescar();
+              });
+              return el(
+                'li',
+                { class: g.anulado ? 'anulado' : '' },
+                el('span', { class: 'mov-fecha' }, `${g.fecha.slice(8, 10)}/${g.fecha.slice(5, 7)}`),
+                el(
+                  'span',
+                  { class: 'mov-texto' },
+                  el('strong', {}, g.detalle || nombre(g.categoria)),
+                  el('small', {}, `${nombre(g.categoria)} · ${nombre(g.medio)}`),
+                ),
+                el('span', { class: 'mov-importe' }, signoPesos(g.importe)),
+                el(
+                  'span',
+                  { class: 'mov-acciones' },
+                  g.adjunto
+                    ? el(
+                        'button',
+                        { type: 'button', class: 'secundario chico', onclick: () => verTicket(g, visor) },
+                        'Ver ticket',
+                      )
+                    : null,
+                  g.anulado ? el('small', {}, 'Anulado') : anular,
+                ),
+              );
+            }),
+          ),
+    );
+  };
+
+  const sinPlan = estado.cuentas.length === 0;
+  const sinPersonales = !sinPlan && !estado.cuentas.some((c) => c.codigo === '5.9');
+  pantalla(
+    el(
+      'div',
+      { class: 'encabezado-mes' },
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'secundario',
+          'aria-label': 'Mes anterior',
+          onclick: () => {
+            mes = moverMes(mes, -1);
+            void refrescar();
+          },
+        },
+        '‹',
+      ),
+      tituloMes,
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'secundario',
+          'aria-label': 'Mes siguiente',
+          onclick: () => {
+            mes = moverMes(mes, 1);
+            void refrescar();
+          },
+        },
+        '›',
+      ),
+    ),
+    sinPlan
+      ? el(
+          'div',
+          { class: 'tarjeta' },
+          el('p', {}, 'Falta preparar este espacio con las categorías de gastos y las cuentas.'),
+          el(
+            'button',
+            {
+              type: 'button',
+              onclick: async () => {
+                if (await prepararEmpresaNueva()) {
+                  await cargarEmpresa();
+                  vistaInicio();
+                }
+              },
+            },
+            'Preparar todo',
+          ),
+        )
+      : null,
+    sinPersonales
+      ? el(
+          'div',
+          { class: 'tarjeta' },
+          el('p', {}, '¿Querés anotar también tus gastos personales (súper, comida, salidas…)?'),
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'secundario',
+              onclick: async () => {
+                const r = await intentar(
+                  () => api('POST', deEmpresa('/gastos-personales')),
+                  'Categorías personales agregadas',
+                );
+                if (r) {
+                  estado.cuentas = r;
+                  vistaInicio();
+                }
+              },
+            },
+            'Sumar categorías personales',
+          ),
+        )
+      : null,
+    tiles,
+    visor,
+    el(
+      'div',
+      { class: 'tarjeta' },
+      el('h3', {}, 'Anotar un gasto'),
+      el('label', { class: 'ancho' }, '¿Cuánto?', monto),
+      el('div', { class: 'pregunta' }, '¿En qué?'),
+      gruposNodo,
+      el('div', { class: 'pregunta' }, '¿Con qué pagaste?'),
+      medios.length === 0 ? el('p', { class: 'ayuda' }, 'Agregá efectivo o banco en Ajustes.') : medio.nodo,
+      el(
+        'div',
+        { class: 'fila' },
+        el('label', {}, 'Fecha', fecha),
+        el('label', {}, 'Detalle (opcional)', detalle),
+        el('label', {}, 'Foto o PDF del ticket (opcional)', ticket),
+      ),
+      guardar,
+    ),
+    el('div', { class: 'tarjeta' }, el('h3', {}, 'En qué gastaste'), barras),
+    el('div', { class: 'tarjeta' }, el('h3', {}, 'Tus gastos del mes'), lista),
+  );
+  void refrescar();
+  monto.focus();
 }
 
 // ---------------------------------------------------------------- libros
@@ -1093,7 +1550,7 @@ function vistaConfiguracion() {
         );
 
   pantalla(
-    el('h2', {}, 'Configuración'),
+    el('h2', {}, 'Ajustes'),
     ...(modelo === null ? [] : [modelo]),
     el(
       'div',
@@ -1209,6 +1666,7 @@ function vistaConfiguracion() {
 // ---------------------------------------------------------------- navegación
 
 const VISTAS = {
+  inicio: vistaInicio,
   libros: vistaLibros,
   asiento: vistaAsiento,
   ventas: vistaVentas,
@@ -1219,7 +1677,7 @@ const VISTAS = {
 };
 
 function mostrar(nombre) {
-  for (const b of document.querySelectorAll('nav button'))
+  for (const b of document.querySelectorAll('nav button[data-vista]'))
     b.classList.toggle('activo', b.dataset.vista === nombre);
   $('aviso').hidden = true;
   // No company yet: every screen needs one, so guide to creating it instead of showing an error.
@@ -1236,9 +1694,21 @@ document.addEventListener('DOMContentLoaded', () => {
   $('nueva-empresa').addEventListener('click', vistaNuevaEmpresa);
   $('empresa').addEventListener('change', async () => {
     await cargarEmpresa();
-    mostrar('libros');
+    mostrar('inicio');
   });
-  for (const b of document.querySelectorAll('nav button'))
+  // Accounting screens stay available, one click away, for whoever wants them (or a future accountant).
+  const contador = (on) => {
+    for (const b of document.querySelectorAll('nav [data-contador]')) b.hidden = !on;
+    $('modo-contador').setAttribute('aria-pressed', String(on));
+    localStorage.setItem('modoContador', on ? 'si' : 'no');
+  };
+  contador(localStorage.getItem('modoContador') === 'si');
+  $('modo-contador').addEventListener('click', () => {
+    const on = $('modo-contador').getAttribute('aria-pressed') !== 'true';
+    contador(on);
+    if (!on) mostrar('inicio');
+  });
+  for (const b of document.querySelectorAll('nav button[data-vista]'))
     b.addEventListener('click', () => mostrar(b.dataset.vista));
   if (estado.clave) void entrar();
 });
