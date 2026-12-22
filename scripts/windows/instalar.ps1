@@ -15,6 +15,15 @@ function Invoke-Paso([string]$Programa, [string[]]$Argumentos) {
   if ($LASTEXITCODE -ne 0) { throw "Fallo: $Programa $($Argumentos -join ' ')" }
 }
 
+# npm is npm.cmd with the official Node installer and npm.exe with some version managers. npm.ps1 is skipped:
+# the execution policy may block it.
+function Get-Programa([string]$Nombre) {
+  $p = Get-Command $Nombre -All -CommandType Application -ErrorAction SilentlyContinue |
+    Where-Object { $_.Source -match '\.(exe|cmd)$' } | Select-Object -First 1
+  if ($null -eq $p) { throw "No se encontro $Nombre en esta PC." }
+  return $p.Source
+}
+
 function Stop-Servicio([int]$Puerto) {
   $ids = Get-NetTCPConnection -LocalPort $Puerto -State Listen -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty OwningProcess -Unique
@@ -38,8 +47,14 @@ function New-Acceso([string]$Carpeta, [string]$Nombre, [string]$Script, [string]
   $a.Save()
 }
 
+$detenido = $false
 try {
   if (-not (Test-Path (Join-Path $Contable '.env'))) { throw 'Falta el archivo .env de datanova-contable.' }
+
+  # Checked before stopping anything.
+  $git = Get-Programa 'git'
+  $npm = Get-Programa 'npm'
+  [void](Get-Programa 'node')
 
   $facturar = (Test-Path $Fiscal) -and (Test-Path (Join-Path $Produccion 'emisor.json')) -and
     (Test-Path (Join-Path $Produccion 'apikey.txt'))
@@ -55,6 +70,7 @@ try {
   }
 
   Write-Host 'Deteniendo la version anterior...'
+  $detenido = $true
   Stop-Servicio 8790
   Stop-Servicio 8788
 
@@ -64,9 +80,9 @@ try {
     Write-Host "Actualizando $(Split-Path $carpeta -Leaf)..."
     Push-Location $carpeta
     try {
-      Invoke-Paso 'git' @('pull', '--ff-only')
-      Invoke-Paso 'npm.cmd' @('install', '--no-fund', '--no-audit')
-      Invoke-Paso 'npm.cmd' @('run', 'build')
+      Invoke-Paso $git @('pull', '--ff-only')
+      Invoke-Paso $npm @('install', '--no-fund', '--no-audit')
+      Invoke-Paso $npm @('run', 'build')
     } finally { Pop-Location }
   }
 
@@ -87,5 +103,7 @@ try {
   Write-Host ''
   Write-Host "No se pudo terminar: $($_.Exception.Message)" -ForegroundColor Red
   Write-Host 'Tus datos no se tocaron. Manda una captura de esta ventana.'
+  # Best effort: leave the services running, as they were before the update.
+  if ($detenido) { & $PowerShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'iniciar.ps1') }
 }
 Read-Host 'Enter para cerrar'
