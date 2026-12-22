@@ -134,6 +134,9 @@ describe('ClienteFiscalHttp', () => {
     const cliente = new ClienteFiscalHttp(url, 'k');
     respuesta = { status: 401, body: { codigo: 'NO_AUTENTICADO' } };
     await expect(cliente.autorizadosDesde(0, 1)).rejects.toThrow(ErrorFuenteFiscal);
+    await expect(cliente.salud()).rejects.toMatchObject({ codigo: 'FISCAL_CLAVE_RECHAZADA' });
+    respuesta = { status: 500, body: {} };
+    await expect(cliente.salud()).rejects.toMatchObject({ codigo: 'FISCAL_NO_DISPONIBLE' });
     respuesta = { status: 200, body: { items: [{ id: 'x' }], siguiente: 1 } };
     await expect(cliente.autorizadosDesde(0, 1)).rejects.toThrow(/Unexpected response/);
     await expect(

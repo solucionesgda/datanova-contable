@@ -159,7 +159,8 @@ conceptos de la declaración jurada.
   guarda todo o nada. Los perfiles de Macro y Santander salen de los títulos que informó el usuario; el signo
   de los importes está marcado `TODO(confirmar)` hasta ver un archivo real.
 - Errores: `400 VALIDACION`, `401 NO_AUTENTICADO`, `404` (`EMPRESA_INEXISTENTE`, `NO_ENCONTRADO`…), `409 DUPLICADO`,
-  `422 RECHAZADO` con el `motivo` del dominio, `502 FISCAL_NO_DISPONIBLE`.
+  `422 RECHAZADO` con el `motivo` del dominio, `502 FISCAL_NO_DISPONIBLE` o
+  `502 FISCAL_CLAVE_RECHAZADA` (fiscal responde 401: `FISCAL_API_KEY` no es la suya).
 - Las pantallas son archivos estáticos sin datos adentro; piden la clave y la guardan solo en la pestaña
   (`sessionStorage`), salvo que la persona tilde "Recordarme en esta PC" (`localStorage`; "Salir" la borra). Escriben todo con `textContent` y se sirven con `Content-Security-Policy: default-src 'self'`.
   Los importes se manejan como texto: los totales del asiento manual se suman en centavos enteros (`BigInt`).

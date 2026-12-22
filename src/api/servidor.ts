@@ -359,7 +359,7 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
     if (error instanceof PlanInvalidoError)
       return reply.status(422).send({ codigo: 'PLAN_INVALIDO', problemas: error.problemas });
     if (error instanceof ErrorFuenteFiscal)
-      return reply.status(502).send({ codigo: 'FISCAL_NO_DISPONIBLE', detalle: error.message });
+      return reply.status(502).send({ codigo: error.codigo, detalle: error.message });
     if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') return reply.status(409).send({ codigo: 'DUPLICADO' });
     if (error.statusCode === 400)
       return reply.status(400).send({ codigo: 'VALIDACION', detalle: error.message });
