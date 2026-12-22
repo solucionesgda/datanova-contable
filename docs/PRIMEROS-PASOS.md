@@ -53,7 +53,9 @@ Si ya tenías un espacio creado de antes, en **Inicio** aparece un botón para s
 - **Ahorro**: metas con cuánto querés juntar y para cuándo. "Ahorré" pasa la plata del banco a la cuenta Ahorros
   y te dice cuánto separar por mes.
 - **Comparar meses**: en "En qué gastaste" cada categoría muestra cuánto más o menos que el mes anterior.
-- **Lo que entra**: tus facturas de fiscal se traen desde **Modo contador → Ventas → Importar desde fiscal**.
+- **Facturar** (botón en **Inicio**): cliente, qué vendiste y precio. Ves un resumen antes de emitir, porque una
+  factura real no se puede borrar. Cuando ARCA la autoriza se suma sola a lo que entró. `datanova-fiscal` tiene que
+  estar corriendo. Si dice "Esperando" o "Confirmando", no la hagas de nuevo: se resuelve sola.
 - **Modo contador**: el botón de la derecha muestra las pantallas contables (libros, compras con IVA, tesorería,
   conciliación). Todo lo que anotás en Inicio también está ahí, como asientos.
 
@@ -66,7 +68,8 @@ detrás, el sistema agrega un contraasiento.
 
 - No registra facturas en moneda extranjera: la importación se detiene y avisa.
 - No calcula amortizaciones ni el cierre del ejercicio: se hacen con asientos manuales.
-- No presenta nada ante ARCA.
+- No arma el PDF de la factura ni hace notas de crédito desde la pantalla.
+- No presenta declaraciones ante ARCA. Lo único que envía son las facturas que emitís.
 
 Si corresponde o no llevar libros contables formales siendo monotributista es algo para confirmar con un
 profesional. Mientras tanto, este sistema sirve para tener los números ordenados y al día.

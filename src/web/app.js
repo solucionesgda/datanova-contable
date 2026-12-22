@@ -62,6 +62,19 @@ const MENSAJES = {
   MONEDA_EXTRANJERA_NO_SOPORTADA: 'Todavía no se registran comprobantes en moneda extranjera.',
   FISCAL_NO_CONFIGURADO: 'Falta configurar FISCAL_URL y FISCAL_API_KEY en el archivo .env.',
   FISCAL_NO_DISPONIBLE: 'No se pudo conectar con el servicio fiscal. ¿Está corriendo?',
+  FISCAL_DESACTUALIZADO: 'Hay que actualizar datanova-fiscal para poder facturar desde acá.',
+  FISCAL_CON_PROBLEMAS:
+    'El servicio fiscal tiene un problema (certificado, reloj o base). Miralo antes de facturar.',
+  EMISOR_DE_OTRO_CUIT: 'El servicio fiscal factura con otro CUIT, no con el de este espacio.',
+  EMISOR_NO_SOPORTADO: 'Por ahora desde acá solo se hacen facturas C (monotributo o exento).',
+  TOTAL_CON_FRACCION_DE_CENTAVO: 'El total no da justo en centavos: ajustá el precio.',
+  FACTURA_YA_PEDIDA: 'Esa factura ya se había mandado. Mirala en la lista de abajo.',
+  FACTURA_YA_EMITIDA: 'Esa factura ya está en el servicio fiscal, no se puede descartar.',
+  REGLAS_INVALIDAS: 'Las reglas de ventas usan una cuenta que no existe. Revisalas en Ajustes.',
+  RECEPTOR_IDENTIFICACION_REQUERIDA: 'Por el monto, hay que identificar al cliente con DNI, CUIT o CUIL.',
+  FECHA_FUERA_DE_MARGEN: 'ARCA no acepta esa fecha: está muy lejos de hoy o es anterior a tu última factura.',
+  FECHA_VENCIDA_SIN_EMITIR:
+    'Pasó demasiado tiempo sin poder emitirla. No salió: hacela de nuevo con fecha de hoy.',
   NO_AUTENTICADO: 'La clave no es correcta.',
   DUPLICADO: 'Eso ya estaba cargado.',
   VALIDACION: 'Hay datos incompletos o con formato incorrecto.',
@@ -519,7 +532,7 @@ function vistaInicio() {
             el(
               'small',
               { class: 'ayuda' },
-              'Tus facturas aparecen acá cuando las traés desde fiscal (Modo contador → Ventas).',
+              'Las facturas que hagas con el botón Facturar se suman acá solas.',
             ),
           )
         : el(
@@ -647,6 +660,7 @@ function vistaInicio() {
         },
         '›',
       ),
+      el('button', { type: 'button', class: 'facturar', onclick: () => mostrar('facturar') }, 'Facturar'),
     ),
     sinPlan
       ? el(
@@ -718,6 +732,9 @@ function vistaInicio() {
     el('div', { class: 'tarjeta' }, el('h3', {}, 'Tus gastos del mes'), lista),
   );
   void refrescar();
+  void traerFacturas().then((r) => {
+    if (r?.importados > 0 && tiles.isConnected) void refrescar();
+  });
   monto.focus();
 }
 
@@ -832,6 +849,505 @@ function barraProgreso(porcentaje, estadoBarra = '') {
 }
 
 const mesActual = () => hoy().slice(0, 7);
+
+// ---------------------------------------------------------------- facturar
+
+const CONDICIONES_CLIENTE = [
+  { codigo: 'CONSUMIDOR_FINAL', nombre: 'Consumidor final' },
+  { codigo: 'MONOTRIBUTO', nombre: 'Monotributista' },
+  { codigo: 'RESPONSABLE_INSCRIPTO', nombre: 'Responsable inscripto' },
+  { codigo: 'EXENTO', nombre: 'Exento de IVA' },
+];
+const CONCEPTOS_FACTURA = [
+  { codigo: 'SERVICIOS', nombre: 'Un servicio' },
+  { codigo: 'PRODUCTOS', nombre: 'Un producto' },
+  { codigo: 'PRODUCTOS_Y_SERVICIOS', nombre: 'Las dos cosas' },
+];
+const ESTADOS_FACTURA = {
+  AUTORIZADO: { nombre: 'Emitida', clase: 'pagado' },
+  PENDIENTE: { nombre: 'Esperando a ARCA', clase: 'cerca' },
+  EN_DUDA: { nombre: 'Confirmando con ARCA', clase: 'cerca' },
+  RECHAZADO: { nombre: 'Rechazada', clase: 'vencido' },
+  CONFLICTO: { nombre: 'Hay que revisarla', clase: 'vencido' },
+  SIN_ENVIAR: { nombre: 'No se envió', clase: 'vencido' },
+  DESCONOCIDO: { nombre: 'Sin confirmar', clase: 'cerca' },
+  DESCARTADA: { nombre: 'No se emitió', clase: '' },
+};
+const EXPLICACION_FACTURA = {
+  PENDIENTE: 'ARCA todavía no respondió. Se sigue intentando sola: no la hagas de nuevo.',
+  EN_DUDA: 'ARCA no contestó a tiempo. Se está averiguando si salió: no la hagas de nuevo.',
+  CONFLICTO: 'ARCA tiene ese número con otros datos. No la hagas de nuevo sin revisarla.',
+  SIN_ENVIAR: 'No llegó al servicio de facturación. Podés reintentar sin riesgo de que salga dos veces.',
+  DESCONOCIDO: 'El servicio de facturación no contesta, así que no se sabe si salió. No la hagas de nuevo.',
+};
+
+const fechaCorta = (f) => `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}`;
+
+/** Quantity as typed ("2,5") → "2.5", or null. */
+function leerCantidad(t) {
+  const s = t.trim().replace(',', '.');
+  return /^\d{1,9}(\.\d{1,6})?$/.test(s) && /[1-9]/.test(s) ? s : null;
+}
+
+/** Exact total of the lines in canonical text; null when it is not a whole number of cents. */
+function totalDeLineas(lineas) {
+  let millonesimos = 0n;
+  for (const l of lineas) {
+    const [entero, dec = ''] = l.cantidad.split('.');
+    millonesimos += BigInt(entero + dec.padEnd(6, '0')) * centavos(l.precioUnitario);
+  }
+  if (millonesimos % 1000000n !== 0n) return null;
+  const t = String(millonesimos / 1000000n).padStart(3, '0');
+  return `${t.slice(0, -2)}.${t.slice(-2)}`;
+}
+
+/**
+ * Brings authorized invoices into the books without asking. Only when fiscal issues real ones for this
+ * company: test invoices must not count as income. Quiet when fiscal is off: Inicio works without it.
+ */
+async function traerFacturas() {
+  try {
+    const { real } = await api('GET', deEmpresa('/facturacion'));
+    return real ? await api('POST', deEmpresa('/importaciones-fiscal')) : null;
+  } catch {
+    return null;
+  }
+}
+
+const motivoDetencion = (d) =>
+  explicar({ codigo: d.motivo.tipo, motivo: { codigo: d.motivo.codigo ?? d.motivo.error?.codigo } });
+
+function vistaFacturar() {
+  const cartel = el('div');
+  const formulario = el('div', { class: 'tarjeta' });
+  const revision = el('div');
+  const lista = el('div', {}, el('p', { class: 'ayuda' }, 'Cargando…'));
+  let real = false;
+
+  // ---- form
+  const condicion = chips(CONDICIONES_CLIENTE, () => ajustar());
+  const tipoDoc = el(
+    'select',
+    {},
+    ['DNI', 'CUIT', 'CUIL'].map((t) => el('option', { value: t }, t)),
+  );
+  const documento = el('input', { inputmode: 'numeric', size: 14, maxlength: 13 });
+  const etiquetaDoc = el('span');
+  const nombre = el('input', { size: 28, maxlength: 200 });
+  const domicilio = el('input', { size: 28, maxlength: 300 });
+  const concepto = chips(CONCEPTOS_FACTURA, () => ajustar());
+  const fecha = el('input', { type: 'date', value: hoy() });
+  const desde = el('input', { type: 'date', value: `${mesActual()}-01` });
+  const hasta = el('input', { type: 'date', value: hoy() });
+  const vence = el('input', { type: 'date', value: hoy() });
+  const servicio = el(
+    'div',
+    {},
+    el('div', { class: 'pregunta' }, '¿De qué fechas es el servicio y hasta cuándo te pueden pagar?'),
+    el(
+      'div',
+      { class: 'fila' },
+      el('label', {}, 'Desde', desde),
+      el('label', {}, 'Hasta', hasta),
+      el('label', {}, 'Vence el pago', vence),
+    ),
+  );
+  const filas = el('div');
+  const total = el('strong', { class: 'total-factura' }, signoPesos('0.00'));
+
+  const agregarLinea = () => {
+    const f = {
+      descripcion: el('input', {
+        size: 32,
+        maxlength: 200,
+        placeholder: 'Ej.: Soporte técnico de diciembre',
+      }),
+      cantidad: el('input', { inputmode: 'decimal', size: 5, value: '1' }),
+      precio: el('input', { inputmode: 'decimal', size: 14, placeholder: '0,00' }),
+    };
+    const quitar = el('button', { type: 'button', class: 'secundario chico' }, 'Quitar');
+    const nodo = el(
+      'div',
+      { class: 'fila linea-factura' },
+      el('label', {}, 'Descripción', f.descripcion),
+      el('label', {}, 'Cantidad', f.cantidad),
+      el('label', {}, 'Precio de cada uno', f.precio),
+      quitar,
+    );
+    nodo.campos = f;
+    quitar.addEventListener('click', () => {
+      if (filas.children.length > 1) nodo.remove();
+      sumar();
+    });
+    for (const i of [f.cantidad, f.precio]) i.addEventListener('input', () => sumar());
+    filas.append(nodo);
+  };
+
+  /** Lines as the API wants them, or the text of the first problem. */
+  const leerLineas = () => {
+    const lineas = [];
+    for (const { campos: c } of filas.children) {
+      const cantidad = leerCantidad(c.cantidad.value);
+      const precioUnitario = leerImporte(c.precio.value);
+      if (!c.descripcion.value.trim()) return 'Escribí qué estás facturando';
+      if (cantidad === null) return 'Revisá la cantidad';
+      if (precioUnitario === null || precioUnitario === '0.00') return 'Escribí el precio';
+      lineas.push({ descripcion: c.descripcion.value.trim(), cantidad, precioUnitario });
+    }
+    return lineas;
+  };
+  const sumar = () => {
+    const validas = [...filas.children]
+      .map(({ campos: c }) => ({
+        cantidad: leerCantidad(c.cantidad.value),
+        precioUnitario: leerImporte(c.precio.value),
+      }))
+      .filter((l) => l.cantidad !== null && l.precioUnitario !== null);
+    const t = totalDeLineas(validas);
+    total.textContent = t === null ? 'no da justo en centavos' : signoPesos(t);
+  };
+
+  const ajustar = () => {
+    const consumidor = condicion.valor() === 'CONSUMIDOR_FINAL';
+    tipoDoc.disabled = !consumidor;
+    if (!consumidor) tipoDoc.value = 'CUIT';
+    etiquetaDoc.textContent = consumidor ? 'Número (opcional)' : 'CUIT del cliente';
+    servicio.hidden = concepto.valor() === 'PRODUCTOS';
+  };
+
+  /** The request, or the text of the first problem. */
+  const leerPedido = () => {
+    const condicionIva = condicion.valor();
+    const numero = documento.value.replace(/[\s.-]/g, '');
+    const receptor = { condicionIva, documentoTipo: 'SIN_IDENTIFICAR' };
+    if (numero !== '') {
+      const largo = tipoDoc.value === 'DNI' ? /^\d{7,8}$/ : /^\d{11}$/;
+      if (!largo.test(numero)) return `Revisá el ${tipoDoc.value} del cliente`;
+      receptor.documentoTipo = tipoDoc.value;
+      receptor.documentoNumero = numero;
+    } else if (condicionIva !== 'CONSUMIDOR_FINAL') return 'Falta el CUIT del cliente';
+    if (nombre.value.trim()) receptor.razonSocial = nombre.value.trim();
+    if (domicilio.value.trim()) receptor.domicilio = domicilio.value.trim();
+    const lineas = leerLineas();
+    if (typeof lineas === 'string') return lineas;
+    if (!fecha.value) return 'Falta la fecha';
+    const pedido = { fecha: fecha.value, concepto: concepto.valor(), receptor, lineas };
+    if (pedido.concepto !== 'PRODUCTOS') {
+      if (!desde.value || !hasta.value || !vence.value) return 'Faltan las fechas del servicio';
+      if (hasta.value < desde.value) return 'El servicio no puede terminar antes de empezar';
+      if (vence.value < fecha.value) return 'El vencimiento del pago no puede ser anterior a la factura';
+      pedido.periodoServicio = { desde: desde.value, hasta: hasta.value };
+      pedido.vencimientoPago = vence.value;
+    }
+    return pedido;
+  };
+
+  // ---- review and issue: the last stop before something that cannot be deleted
+  const revisar = () => {
+    const pedido = leerPedido();
+    if (typeof pedido === 'string') return avisar(pedido, 'mal');
+    const importe = totalDeLineas(pedido.lineas);
+    if (importe === null) return avisar('El total no da justo en centavos: ajustá el precio', 'mal');
+    // One id per reviewed invoice: pressing the button twice cannot issue two.
+    const id = crypto.randomUUID();
+    const r = pedido.receptor;
+    const dato = (titulo, valor) => [el('dt', {}, titulo), el('dd', {}, valor)];
+    const emitir = el(
+      'button',
+      { type: 'button', class: 'grande' },
+      `${real ? 'Emitir factura' : 'Emitir factura de prueba'} por ${signoPesos(importe)}`,
+    );
+    const corregir = el('button', { type: 'button', class: 'secundario grande' }, 'Corregir');
+    corregir.addEventListener('click', () => {
+      revision.replaceChildren();
+      formulario.hidden = false;
+    });
+    emitir.addEventListener('click', async () => {
+      emitir.disabled = corregir.disabled = true;
+      emitir.textContent = 'Enviando a ARCA…';
+      const res = await intentar(() => api('POST', deEmpresa('/facturas'), { id, total: importe, pedido }));
+      if (res) mostrarResultado(res);
+      else {
+        // The reason is on screen. The invoice, if it was stored at all, is in the list below.
+        revision.replaceChildren();
+        formulario.hidden = false;
+      }
+      void refrescar();
+    });
+    formulario.hidden = true;
+    revision.replaceChildren(
+      el(
+        'div',
+        { class: 'tarjeta' },
+        el('h3', {}, 'Revisá antes de emitir'),
+        el(
+          'dl',
+          { class: 'datos' },
+          dato(
+            'Cliente',
+            [
+              r.razonSocial,
+              CONDICIONES_CLIENTE.find((c) => c.codigo === r.condicionIva).nombre,
+              r.documentoNumero ? `${r.documentoTipo} ${r.documentoNumero}` : 'sin identificar',
+              r.domicilio,
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          ),
+          pedido.lineas.flatMap((l, i) =>
+            dato(
+              i === 0 ? 'Detalle' : '',
+              `${l.descripcion}: ${l.cantidad.replace('.', ',')} × ${signoPesos(l.precioUnitario)}`,
+            ),
+          ),
+          dato('Fecha', fechaCorta(pedido.fecha)),
+          pedido.periodoServicio
+            ? [
+                ...dato(
+                  'Servicio',
+                  `del ${fechaCorta(pedido.periodoServicio.desde)} al ${fechaCorta(pedido.periodoServicio.hasta)}`,
+                ),
+                ...dato('Vence el pago', fechaCorta(pedido.vencimientoPago)),
+              ]
+            : [],
+          dato('Total', el('strong', {}, signoPesos(importe))),
+        ),
+        el(
+          'p',
+          { class: real ? 'recuadro atencion' : 'recuadro' },
+          real
+            ? 'Es una factura real ante ARCA. Una vez emitida no se puede borrar ni cambiar.'
+            : 'El servicio está en modo de prueba: esta factura no tiene validez y no se suma a tus ingresos.',
+        ),
+        el('div', { class: 'acciones' }, emitir, corregir),
+      ),
+    );
+    revision.scrollIntoView({ block: 'nearest' });
+  };
+
+  // Invoice whose result is on screen, to refresh it if ARCA answers later.
+  let mostrada = null;
+  const mostrarResultado = ({ factura: f, registro }) => {
+    mostrada = f;
+    const emitida = f.estado === 'AUTORIZADO';
+    const c = f.comprobante;
+    revision.replaceChildren(
+      el(
+        'div',
+        { class: 'tarjeta' },
+        el('h3', {}, emitida ? '¡Factura emitida!' : ESTADOS_FACTURA[f.estado].nombre),
+        emitida
+          ? el('p', {}, `${c.tipo} ${c.numero} por ${signoPesos(f.total)}. CAE ${c.cae}.`)
+          : el('p', {}, textoProblema(f)),
+        emitida && real
+          ? el(
+              'p',
+              { class: f.registrada ? 'ayuda' : 'recuadro atencion' },
+              f.registrada
+                ? 'Ya está sumada a lo que entró este mes.'
+                : `Salió bien, pero todavía no se sumó a tus ingresos. ${registro?.detenido ? motivoDetencion(registro.detenido) : 'Se suma sola la próxima vez que entres.'}`,
+            )
+          : null,
+        el(
+          'div',
+          { class: 'acciones' },
+          emitida && c.qr
+            ? el('a', { href: c.qr, target: '_blank', rel: 'noopener noreferrer' }, 'Verla en ARCA')
+            : null,
+          el(
+            'button',
+            {
+              type: 'button',
+              class: 'secundario',
+              onclick: () => (corregible(f) ? volver() : vistaFacturar()),
+            },
+            corregible(f) ? 'Corregir y probar de nuevo' : 'Hacer otra factura',
+          ),
+        ),
+      ),
+    );
+  };
+  // Nothing was issued, so the same data can be corrected and sent as a new invoice.
+  const corregible = (f) => ['DESCARTADA', 'RECHAZADO'].includes(f.estado);
+  const volver = () => {
+    mostrada = null;
+    revision.replaceChildren();
+    formulario.hidden = false;
+  };
+
+  const textoProblema = (f) => {
+    if (f.problema?.codigo === 'DESCARTADA') return 'La descartaste antes de enviarla.';
+    if (f.problema && ['DESCARTADA', 'RECHAZADO'].includes(f.estado))
+      return MENSAJES[f.problema.codigo] ?? f.problema.detalle;
+    return EXPLICACION_FACTURA[f.estado] ?? '';
+  };
+
+  // ---- list
+  const accion = (texto, ruta, exito) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        class: 'secundario chico',
+        onclick: async (ev) => {
+          ev.currentTarget.disabled = true;
+          const r = await intentar(() => api('POST', deEmpresa(ruta)), exito);
+          if (r?.factura) mostrarResultado(r);
+          void refrescar();
+        },
+      },
+      texto,
+    );
+  const refrescar = async () => {
+    const facturas = await intentar(() =>
+      api(
+        'GET',
+        deEmpresa(
+          `/facturas?desde=${moverMes(mesActual(), -3)}-01&hasta=${finDeMes(moverMes(mesActual(), 1))}`,
+        ),
+      ),
+    );
+    if (!facturas) return;
+    const actual = facturas.find((f) => f.id === mostrada?.id);
+    if (actual && (actual.estado !== mostrada.estado || actual.registrada !== mostrada.registrada))
+      mostrarResultado({ factura: actual, registro: null });
+    lista.replaceChildren(
+      facturas.length === 0
+        ? el('p', { class: 'ayuda' }, 'Las facturas que hagas desde acá van a aparecer en esta lista.')
+        : el(
+            'ul',
+            { class: 'movimientos' },
+            facturas.map((f) => {
+              const e = ESTADOS_FACTURA[f.estado];
+              return el(
+                'li',
+                {},
+                el('span', { class: 'mov-fecha' }, `${f.fecha.slice(8, 10)}/${f.fecha.slice(5, 7)}`),
+                el(
+                  'span',
+                  { class: 'mov-texto' },
+                  el('strong', {}, f.cliente),
+                  el(
+                    'small',
+                    {},
+                    f.comprobante
+                      ? `${f.comprobante.tipo} ${f.comprobante.numero} · CAE ${f.comprobante.cae} · ${f.detalle}`
+                      : f.detalle,
+                  ),
+                  f.estado === 'AUTORIZADO' ? null : el('small', {}, textoProblema(f)),
+                ),
+                el('span', { class: 'mov-importe' }, signoPesos(f.total)),
+                el(
+                  'span',
+                  { class: 'mov-acciones' },
+                  el('span', { class: `estado-chip ${e.clase}` }, e.nombre),
+                  f.comprobante?.qr
+                    ? el(
+                        'a',
+                        { href: f.comprobante.qr, target: '_blank', rel: 'noopener noreferrer' },
+                        'Ver en ARCA',
+                      )
+                    : null,
+                  f.estado === 'SIN_ENVIAR'
+                    ? [
+                        accion('Reintentar', `/facturas/${f.id}/reenvio`),
+                        accion('Descartar', `/facturas/${f.id}/descarte`, 'Factura descartada'),
+                      ]
+                    : null,
+                ),
+              );
+            }),
+          ),
+    );
+    // Something is still being settled with ARCA: look again while this screen is open.
+    if (facturas.some((f) => ['PENDIENTE', 'EN_DUDA'].includes(f.estado)))
+      setTimeout(() => {
+        if (lista.isConnected) void sincronizar();
+      }, 10000);
+  };
+  const sincronizar = async () => {
+    const r = await traerFacturas();
+    if (r?.detenido && lista.isConnected)
+      avisar(
+        `Hay facturas sin sumar a tus ingresos. ${r.detenido.comprobante ?? ''} ${motivoDetencion(r.detenido)}`,
+        'mal',
+      );
+    await refrescar();
+  };
+
+  const comprobarServicio = async () => {
+    cartel.replaceChildren();
+    try {
+      ({ real } = await api('GET', deEmpresa('/facturacion')));
+      if (!real)
+        cartel.replaceChildren(
+          el(
+            'p',
+            { class: 'recuadro' },
+            'Modo de prueba: lo que emitas no tiene validez y no se suma a tus ingresos.',
+          ),
+        );
+      seguir.disabled = false;
+    } catch (e) {
+      seguir.disabled = true;
+      cartel.replaceChildren(
+        el(
+          'div',
+          { class: 'recuadro atencion' },
+          el('p', {}, `Ahora no se puede facturar. ${e.message}`),
+          el(
+            'button',
+            { type: 'button', class: 'secundario', onclick: comprobarServicio },
+            'Probar de nuevo',
+          ),
+        ),
+      );
+    }
+  };
+
+  const seguir = el(
+    'button',
+    { type: 'button', class: 'grande', disabled: true, onclick: revisar },
+    'Revisar factura',
+  );
+  condicion.nodo.firstChild.click();
+  concepto.nodo.firstChild.click();
+  agregarLinea();
+  formulario.append(
+    el('div', { class: 'pregunta' }, '¿A quién le facturás?'),
+    condicion.nodo,
+    el(
+      'div',
+      { class: 'fila' },
+      el('label', {}, 'Documento', tipoDoc),
+      el('label', {}, etiquetaDoc, documento),
+      el('label', {}, 'Nombre o razón social', nombre),
+      el('label', {}, 'Domicilio (opcional)', domicilio),
+    ),
+    el('div', { class: 'pregunta' }, '¿Qué vendiste?'),
+    concepto.nodo,
+    servicio,
+    el('div', { class: 'pregunta' }, 'Detalle'),
+    filas,
+    el(
+      'button',
+      { type: 'button', class: 'secundario chico', onclick: agregarLinea },
+      '+ Agregar otra línea',
+    ),
+    el('div', { class: 'fila' }, el('label', {}, 'Fecha de la factura', fecha)),
+    el('p', {}, 'Total: ', total),
+    seguir,
+  );
+  pantalla(
+    el('h2', { class: 'titulo-grande titulo-facturar' }, 'Hacer una factura'),
+    cartel,
+    formulario,
+    revision,
+    el('div', { class: 'tarjeta' }, el('h3', {}, 'Tus facturas'), lista),
+  );
+  void comprobarServicio();
+  void sincronizar();
+}
 
 // ---------------------------------------------------------------- presupuesto
 
@@ -2451,6 +2967,7 @@ function vistaConfiguracion() {
 
 const VISTAS = {
   inicio: vistaInicio,
+  facturar: vistaFacturar,
   presupuesto: vistaPresupuesto,
   fijos: vistaFijos,
   ahorro: vistaAhorro,

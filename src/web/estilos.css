@@ -446,3 +446,57 @@ label.en-linea {
 tr.anulado td {
   color: var(--suave);
 }
+
+/* ---- facturar */
+.titulo-facturar {
+  margin: 8px 0 16px;
+}
+.chips + .fila {
+  margin-top: 10px;
+}
+.encabezado-mes button.facturar {
+  margin-left: auto;
+  font-size: 16px;
+  padding: 10px 22px;
+}
+.linea-factura {
+  align-items: flex-end;
+}
+.linea-factura button {
+  margin-bottom: 12px;
+}
+.total-factura {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.recuadro {
+  background: #eef1f5;
+  border-left: 4px solid var(--suave);
+  border-radius: 6px;
+  padding: 10px 14px;
+}
+.recuadro.atencion {
+  background: #fff4e0;
+  border-color: #b26a00;
+}
+.recuadro p {
+  margin: 0 0 8px;
+}
+dl.datos {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+dl.datos dt {
+  color: var(--suave);
+}
+dl.datos dd {
+  margin: 0;
+}
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}

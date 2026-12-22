@@ -71,6 +71,22 @@ Asiento de una factura: debe la contrapartida (total); haber ventas (neto), no g
 alícuota y otros tributos. La nota de crédito invierte debe y haber. Las cuentas las define el contador
 (`docs/CONSULTAS-CONTADOR.md`, punto 2); el código no elige ninguna.
 
+## Facturar desde la pantalla
+
+El botón **Facturar** crea la factura en `datanova-fiscal` y registra el ingreso (`src/integracion/facturacion.ts`).
+Rutas: `GET /facturacion` (¿se puede facturar?, ¿es real?), `GET` y `POST /facturas`, `POST /facturas/:id/reenvio` y
+`POST /facturas/:id/descarte`.
+
+- **Antes de emitir** se verifica lo que después no se puede arreglar: que fiscal facture con el CUIT de esta
+  empresa (`emisor` en `GET /v1/salud`), que el total sea el que la persona confirmó, que haya un ejercicio abierto
+  para la fecha y que las reglas de ventas sean válidas. Solo Factura C (emisor monotributista o exento).
+- **Sin duplicados:** el pedido se guarda (`facturas_pedidas`, migración 007) antes de enviarlo y su id es la
+  `Idempotency-Key` y la `referenciaExterna`. Si se corta la respuesta, la lista la busca por referencia, y
+  reintentar manda el mismo pedido con la misma clave. Solo se descarta si fiscal confirma que no la tiene.
+- **El estado es de fiscal** y no se copia. Una factura AUTORIZADA se registra con el importador de siempre, en el
+  momento y también al entrar a Inicio o a Facturar.
+- **Las facturas de prueba** (homologación o mock) no se registran solas: no son ingresos.
+
 ## Compras e IVA (etapa 3)
 
 Los comprobantes de compra se cargan a mano (`RepositorioCompras.registrar`) con los importes impresos en el
