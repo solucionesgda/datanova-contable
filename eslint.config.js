@@ -36,6 +36,7 @@ export default defineConfig(
         sessionStorage: 'readonly',
         localStorage: 'readonly',
         createImageBitmap: 'readonly',
+        crypto: 'readonly',
         FileReader: 'readonly',
         URL: 'readonly',
         fetch: 'readonly',

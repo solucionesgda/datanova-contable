@@ -37,8 +37,32 @@ export const ComprobanteFiscal = z.object({
     total: Importe,
   }),
   autorizacion: z.object({ cae: z.string(), vencimiento: z.string() }),
+  /** Id of the request in the client system; ours when the invoice was made from these screens. */
+  referenciaExterna: z.string().optional(),
+  qr: z.object({ url: z.string() }).nullish(),
 });
 export type ComprobanteFiscal = z.infer<typeof ComprobanteFiscal>;
+
+const MensajesArca = z.array(z.object({ codigo: z.number().int(), mensaje: z.string() }));
+
+/** A comprobante in any state, as fiscal answers when it is created or looked up. */
+export const ComprobanteEmitido = z.object({
+  id: z.uuid(),
+  estado: z.enum(['PENDIENTE', 'EN_DUDA', 'AUTORIZADO', 'RECHAZADO', 'CONFLICTO']),
+  tipoComprobante: ComprobanteFiscal.shape.tipoComprobante,
+  puntoVenta: z.number().int().min(1),
+  numero: z.number().int().min(1).nullable(),
+  autorizacion: ComprobanteFiscal.shape.autorizacion.nullable(),
+  qr: z.object({ url: z.string() }).nullable(),
+  error: z
+    .object({
+      codigo: z.string(),
+      title: z.string(),
+      arca: z.object({ errores: MensajesArca, observaciones: MensajesArca }).optional(),
+    })
+    .nullable(),
+});
+export type ComprobanteEmitido = z.infer<typeof ComprobanteEmitido>;
 
 export const ListaAutorizados = z.object({
   items: z.array(ComprobanteFiscal),

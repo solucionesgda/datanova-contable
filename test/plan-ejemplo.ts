@@ -1,8 +1,14 @@
 import type { ComprobanteRecibido, ReglasCompras } from '../src/contable/compras.js';
 import type { ReglasImputacion } from '../src/contable/imputacion.js';
 import type { Cuenta } from '../src/contable/plan-cuentas.js';
-import type { ComprobanteFiscal, ListaAutorizados } from '../src/integracion/comprobante-fiscal.js';
-import type { FuenteFiscal } from '../src/integracion/fuente-fiscal.js';
+import type {
+  ComprobanteEmitido,
+  ComprobanteFiscal,
+  ListaAutorizados,
+} from '../src/integracion/comprobante-fiscal.js';
+import { type DocumentoFiscal, totalExacto } from '../src/contable/factura.js';
+import type { EmisorFiscal, SaludFiscal } from '../src/integracion/fuente-fiscal.js';
+import { ErrorFuenteFiscal, RechazoFiscal } from '../src/integracion/fuente-fiscal.js';
 
 /** Test-only chart of accounts. It is NOT a model chart: the real one comes from the accountant. */
 export const PLAN_EJEMPLO: Cuenta[] = [
@@ -69,9 +75,60 @@ export const comprobante = (cambios: Partial<ComprobanteFiscal> = {}): Comproban
 };
 
 /** In-memory fiscal feed: the cursor is the position in the list, as rowids would be. */
-export class FuenteFiscalFalsa implements FuenteFiscal {
+export class FuenteFiscalFalsa implements EmisorFiscal {
   readonly autorizados: ComprobanteFiscal[] = [];
   pedidos = 0;
+  estado: SaludFiscal = {
+    estado: 'DEGRADADO',
+    ambiente: 'PRODUCCION',
+    modoArca: 'wsfe',
+    emisor: { cuit: '20000000001', condicionIva: 'MONOTRIBUTO' },
+  };
+  /** What happens to the next invoices. PIERDE_RESPUESTA: created, but the caller never hears about it. */
+  modo: 'AUTORIZA' | 'PENDIENTE' | 'RECHAZA' | 'CAIDO' | 'PIERDE_RESPUESTA' = 'AUTORIZA';
+  readonly emitidos = new Map<string, { documento: DocumentoFiscal; c: ComprobanteEmitido }>();
+
+  salud(): Promise<SaludFiscal> {
+    return Promise.resolve(this.estado);
+  }
+
+  emitir(documento: DocumentoFiscal, clave: string): Promise<ComprobanteEmitido> {
+    if (this.modo === 'CAIDO') return Promise.reject(new ErrorFuenteFiscal('down'));
+    if (this.modo === 'RECHAZA')
+      return Promise.reject(new RechazoFiscal('FECHA_FUERA_DE_MARGEN', 'out of window'));
+    const previo = this.emitidos.get(clave);
+    if (previo !== undefined) return Promise.resolve(previo.c);
+    const total = totalExacto(documento.lineas) ?? '';
+    const importes = { ...comprobante().importes, neto: total, iva: [], ivaTotal: '0.00', total };
+    const a = comprobante({
+      tipoComprobante: { codigo: 11, descripcion: 'Factura C', letra: 'C' },
+      fecha: documento.fecha,
+      importes,
+      referenciaExterna: documento.referenciaExterna,
+      qr: { url: 'https://www.arca.gob.ar/fe/qr/?p=x' },
+    });
+    const pendiente = this.modo === 'PENDIENTE';
+    const c: ComprobanteEmitido = {
+      id: a.id,
+      estado: pendiente ? 'PENDIENTE' : 'AUTORIZADO',
+      tipoComprobante: a.tipoComprobante,
+      puntoVenta: a.puntoVenta,
+      numero: pendiente ? null : a.numero,
+      autorizacion: pendiente ? null : a.autorizacion,
+      qr: pendiente ? null : { url: 'https://www.arca.gob.ar/fe/qr/?p=x' },
+      error: null,
+    };
+    if (!pendiente) this.autorizados.push(a);
+    this.emitidos.set(clave, { documento, c });
+    return this.modo === 'PIERDE_RESPUESTA'
+      ? Promise.reject(new ErrorFuenteFiscal('timeout'))
+      : Promise.resolve(c);
+  }
+
+  porReferencia(referencia: string): Promise<ComprobanteEmitido | null> {
+    if (this.modo === 'CAIDO') return Promise.reject(new ErrorFuenteFiscal('down'));
+    return Promise.resolve(this.emitidos.get(referencia)?.c ?? null);
+  }
 
   autorizadosDesde(desde: number, limite: number): Promise<ListaAutorizados> {
     this.pedidos++;

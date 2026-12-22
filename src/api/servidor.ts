@@ -10,11 +10,13 @@ import { libroDiario, mayor, sumasYSaldos } from '../contable/reportes.js';
 import type { Db } from '../db/conexion.js';
 import { RepositorioCompras } from '../db/repositorio-compras.js';
 import { ErrorContable, RepositorioContable } from '../db/repositorio-contable.js';
+import { RepositorioFacturas } from '../db/repositorio-facturas.js';
 import { RepositorioIntegracion } from '../db/repositorio-integracion.js';
 import { RepositorioTesoreria } from '../db/repositorio-tesoreria.js';
 import { PlanInvalidoError } from '../contable/plan-cuentas.js';
-import type { FuenteFiscal } from '../integracion/fuente-fiscal.js';
+import type { EmisorFiscal } from '../integracion/fuente-fiscal.js';
 import { ErrorFuenteFiscal } from '../integracion/fuente-fiscal.js';
+import { ErrorFacturacion, Facturacion } from '../integracion/facturacion.js';
 import { importarDesdeFiscal } from '../integracion/importador.js';
 import { MODELOS, buscarModelo } from '../contable/modelos.js';
 import { cargarModelo } from '../db/cargar-modelo.js';
@@ -34,8 +36,8 @@ import { PdfIlegibleError, textoDePdf } from '../importacion/pdf.js';
 export interface OpcionesServidor {
   db: Db;
   apiKey: string;
-  /** Source for importing authorized comprobantes; null when fiscal is not configured. */
-  fiscal: FuenteFiscal | null;
+  /** datanova-fiscal, to issue invoices and import authorized comprobantes; null when not configured. */
+  fiscal: EmisorFiscal | null;
   logger?: boolean;
 }
 
@@ -227,6 +229,40 @@ const Esquemas = {
       .min(1)
       .max(5000),
   }),
+  factura: z.object({
+    // Made by the screen and sent again on a retry: it is the Idempotency-Key in fiscal.
+    id: z.uuid(),
+    /** Total the person saw and confirmed. */
+    total: ImportePositivo,
+    pedido: z
+      .object({
+        fecha: Fecha,
+        concepto: z.enum(['PRODUCTOS', 'SERVICIOS', 'PRODUCTOS_Y_SERVICIOS']),
+        periodoServicio: z.object({ desde: Fecha, hasta: Fecha }).optional(),
+        vencimientoPago: Fecha.optional(),
+        receptor: z.object({
+          documentoTipo: z.enum(['CUIT', 'CUIL', 'DNI', 'SIN_IDENTIFICAR']),
+          documentoNumero: z
+            .string()
+            .regex(/^\d{7,11}$/)
+            .optional(),
+          razonSocial: z.string().trim().min(1).max(200).optional(),
+          domicilio: z.string().trim().min(1).max(300).optional(),
+          condicionIva: z.enum(['CONSUMIDOR_FINAL', 'RESPONSABLE_INSCRIPTO', 'MONOTRIBUTO', 'EXENTO']),
+        }),
+        lineas: z
+          .array(
+            z.object({
+              descripcion: z.string().trim().min(1).max(200),
+              cantidad: z.string().regex(/^\d{1,9}(\.\d{1,6})?$/),
+              precioUnitario: ImportePositivo,
+            }),
+          )
+          .min(1)
+          .max(50),
+      })
+      .strict(),
+  }),
   gasto: z.object({
     fecha: Fecha,
     importe: Importe.refine((v) => v !== '0.00', 'must be more than zero'),
@@ -273,6 +309,12 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
   const tesoreria = new RepositorioTesoreria(o.db, contable);
   const gastos = new RepositorioGastos(o.db, contable);
   const plan = new RepositorioPlanificacion(o.db, contable, gastos);
+  const facturacion = new Facturacion({
+    fiscal: o.fiscal,
+    contable,
+    integracion,
+    facturas: new RepositorioFacturas(o.db),
+  });
   const resumenDelMes = (e: string, mes: string) =>
     resumenGastos(contable.planDeCuentas(e), contable.asientos(e, `${mes}-01`, finDeMes(mes)));
   const clave = huella(o.apiKey);
@@ -308,6 +350,12 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
           : 422;
       return reply.status(status).send({ codigo: error.codigo });
     }
+    if (error instanceof ErrorFacturacion)
+      return reply
+        .status(
+          error.codigo === 'FACTURA_INEXISTENTE' ? 404 : error.codigo === 'FACTURA_YA_PEDIDA' ? 409 : 422,
+        )
+        .send({ codigo: error.codigo });
     if (error instanceof PlanInvalidoError)
       return reply.status(422).send({ codigo: 'PLAN_INVALIDO', problemas: error.problemas });
     if (error instanceof ErrorFuenteFiscal)
@@ -519,6 +567,23 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
     return ok(sumasYSaldos(contable.planDeCuentas(e), contable.asientos(e, p.desde, p.hasta)));
   });
 
+  // ---- facturar (emite en datanova-fiscal y registra el ingreso)
+  ruta('GET', '/facturacion', async (_req, e) => ok(await facturacion.estado(e)));
+  ruta('GET', '/facturas', async (req, e) => {
+    const p = periodo(req);
+    return ok(await facturacion.listar(e, p.desde, p.hasta));
+  });
+  ruta('POST', '/facturas', async (req, e) => {
+    const f = leer(Esquemas.factura, req.body);
+    return ok(await facturacion.emitir(e, f.id, f.pedido, f.total), 201);
+  });
+  ruta('POST', '/facturas/:facturaId/reenvio', async (req, e) =>
+    ok(await facturacion.reenviar(e, param(req, 'facturaId'))),
+  );
+  ruta('POST', '/facturas/:facturaId/descarte', async (req, e) =>
+    ok(await facturacion.descartar(e, param(req, 'facturaId'))),
+  );
+
   // ---- ventas desde fiscal
   ruta('GET', '/reglas-ventas', (_req, e) => ok(integracion.reglasVigentes(e) ?? null));
   ruta('POST', '/reglas-ventas', (req, e) =>
@@ -527,7 +592,7 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
   ruta('POST', '/importaciones-fiscal', async (_req, e) => {
     if (o.fiscal === null) fallar(422, 'FISCAL_NO_CONFIGURADO');
     return ok(
-      await importarDesdeFiscal({ fuente: o.fiscal as FuenteFiscal, contable, integracion, empresaId: e }),
+      await importarDesdeFiscal({ fuente: o.fiscal as EmisorFiscal, contable, integracion, empresaId: e }),
     );
   });
   ruta('GET', '/iva-ventas', (req, e) => {
