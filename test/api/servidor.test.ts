@@ -12,6 +12,7 @@ import {
   compra,
   comprobante,
 } from '../plan-ejemplo.js';
+import { pdfConTexto } from '../importacion/pdf-ejemplo.js';
 
 const CLAVE = 'k'.repeat(40);
 let app: FastifyInstance;
@@ -306,6 +307,112 @@ describe('API /v1', () => {
     expect(primera.status).toBe(201);
     const segunda = await llamar('POST', `/v1/empresas/${id}/gastos-personales`);
     expect(segunda.body).toHaveLength(primera.body.length);
+  });
+  it('plans: budgets, fixed expenses, goals, month comparison and statement import', async () => {
+    const e = await llamar('POST', '/v1/empresas', { cuit: '20000000001', razonSocial: 'Prueba' });
+    const base = `/v1/empresas/${e.body.id as string}`;
+    await llamar('POST', `${base}/modelo`, { modelo: 'monotributo-servicios' });
+    await llamar('POST', `${base}/ejercicios`, { inicio: '2026-01-01', cierre: '2026-12-31' });
+    await llamar('POST', `${base}/gastos`, {
+      fecha: '2026-11-05',
+      importe: '10000.00',
+      categoria: '5.9.06',
+      medio: '1.1.01',
+    });
+    await llamar('POST', `${base}/gastos`, {
+      fecha: '2026-12-05',
+      importe: '18000.00',
+      categoria: '5.9.06',
+      medio: '1.1.01',
+    });
+
+    expect(
+      (await llamar('POST', `${base}/presupuestos`, { categoria: '5.9.06', tope: '20000.00' })).status,
+    ).toBe(201);
+    expect((await llamar('GET', `${base}/presupuestos?mes=2026-12`)).body).toMatchObject([
+      { categoria: '5.9.06', estado: 'CERCA' },
+    ]);
+    expect((await llamar('GET', `${base}/comparacion?mes=2026-12`)).body).toMatchObject({
+      anterior: '2026-11',
+      filas: [{ codigo: '5.9.06', diferencia: '8000.00' }],
+    });
+
+    const f = await llamar('POST', `${base}/fijos`, {
+      nombre: 'Alquiler',
+      categoria: '5.9.03',
+      medio: '1.1.02',
+      importe: '350000.00',
+      dia: 10,
+      desde: '2026-12',
+    });
+    const fijoId = (f.body as unknown as { valor: { id: string } }).valor.id;
+    expect((await llamar('GET', `${base}/fijos?mes=2026-12&hoy=2026-12-08`)).body).toMatchObject([
+      { estado: 'VENCE_PRONTO', cuota: null },
+    ]);
+    expect(
+      (await llamar('POST', `${base}/fijos/${fijoId}/pago`, { mes: '2026-12', fecha: '2026-12-09' })).status,
+    ).toBe(201);
+
+    const m = await llamar('POST', `${base}/metas`, { nombre: 'Moto', objetivo: '1000000.00' });
+    const metaId = (m.body as unknown as { valor: string }).valor;
+    await llamar('POST', `${base}/metas/${metaId}/movimientos`, {
+      tipo: 'APORTE',
+      importe: '100000.00',
+      fecha: '2026-12-22',
+      medio: '1.1.02',
+    });
+    expect((await llamar('GET', `${base}/metas?hoy=2026-12-22`)).body).toMatchObject([
+      { avance: { porcentaje: '10' } },
+    ]);
+
+    const texto =
+      'Fecha\tDescripción\tCaja de ahorro\tCuenta corriente\tSaldo total\n15/12/2026\tDEBITO AUTOMATICO NETFLIX\t-9.000,00\t\t1.000,00';
+    const vista = await llamar('POST', `${base}/importaciones/vista-previa`, { medio: '1.1.02', texto });
+    expect(vista.body).toMatchObject({
+      perfil: 'santander',
+      filas: [{ importe: '9000.00', sentido: 'SALIDA', yaImportada: false }],
+    });
+    const fila = (vista.body as unknown as { filas: Record<string, unknown>[] }).filas[0] ?? {};
+    const imp = await llamar('POST', `${base}/importaciones`, {
+      medio: '1.1.02',
+      lineas: [
+        {
+          linea: fila.linea,
+          fecha: fila.fecha,
+          descripcion: fila.descripcion,
+          importe: fila.importe,
+          sentido: fila.sentido,
+          categoria: '5.9.06',
+        },
+      ],
+    });
+    expect(imp.body).toMatchObject({ valor: { importadas: 1 } });
+    const pdfMacro = pdfConTexto([
+      { x: 40, y: 700, texto: 'Fecha' },
+      { x: 110, y: 700, texto: 'Comprobante' },
+      { x: 190, y: 700, texto: 'Detalle de la transacción' },
+      { x: 420, y: 700, texto: 'Pesos' },
+      { x: 500, y: 700, texto: 'Dólares' },
+      { x: 40, y: 680, texto: '03/12/26' },
+      { x: 190, y: 680, texto: 'SUPERMERCADO' },
+      { x: 420, y: 680, texto: '45.320,50' },
+    ]);
+    expect(
+      (
+        await llamar('POST', `${base}/importaciones/vista-previa`, {
+          medio: '2.3.01',
+          pdf: Buffer.from(pdfMacro).toString('base64'),
+        })
+      ).body,
+    ).toMatchObject({ perfil: 'macro', filas: [{ importe: '45320.50', sentido: 'SALIDA' }] });
+    expect(
+      (
+        await llamar('POST', `${base}/importaciones/vista-previa`, {
+          medio: '1.1.02',
+          pdf: Buffer.from('no').toString('base64'),
+        })
+      ).body,
+    ).toMatchObject({ codigo: 'PDF_ILEGIBLE' });
   });
 });
 

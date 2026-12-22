@@ -186,7 +186,9 @@ label.bloque {
 .titulo-grande {
   font-size: 22px;
   margin: 0;
-  text-transform: capitalize;
+}
+.titulo-grande::first-letter {
+  text-transform: uppercase;
 }
 .encabezado-mes {
   display: flex;
@@ -289,7 +291,7 @@ ul.movimientos {
 }
 ul.barras li {
   display: grid;
-  grid-template-columns: minmax(120px, 220px) 1fr auto 52px;
+  grid-template-columns: minmax(120px, 220px) 1fr auto 52px minmax(150px, auto);
   align-items: center;
   gap: 10px;
   padding: 5px 0;
@@ -351,4 +353,96 @@ li.anulado .mov-importe {
   max-height: 70vh;
   margin-top: 8px;
   border-radius: 6px;
+}
+
+.barra-dif {
+  font-size: 12px;
+  color: var(--suave);
+  white-space: nowrap;
+}
+.barra-pista.ancha {
+  display: block;
+  margin: 6px 0;
+}
+.barra.cerca {
+  background: #b26a00;
+}
+.barra.excedido {
+  background: var(--mal);
+}
+ul.avisos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+ul.avisos li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border-left: 4px solid;
+}
+li.aviso-mal {
+  background: #fbeaea;
+  border-color: var(--mal);
+}
+li.aviso-atencion {
+  background: #fff4e0;
+  border-color: #b26a00;
+}
+ul.presupuestos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+ul.presupuestos li {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) 1fr auto auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+.estado-chip {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eef1f5;
+  color: var(--suave);
+  white-space: nowrap;
+}
+.estado-chip.pagado,
+.estado-chip.ok {
+  background: #e6f4ec;
+  color: var(--bien);
+}
+.estado-chip.vencido,
+.estado-chip.excedido {
+  background: #fbeaea;
+  color: var(--mal);
+}
+.estado-chip.vence_pronto,
+.estado-chip.cerca {
+  background: #fff4e0;
+  color: #8a5300;
+}
+.meta-titulo {
+  justify-content: space-between;
+  align-items: center;
+}
+.meta-titulo h3 {
+  margin: 0;
+}
+td.entrada {
+  color: var(--bien);
+}
+label.en-linea {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+tr.anulado td {
+  color: var(--suave);
 }

@@ -21,6 +21,10 @@ import { cargarModelo } from '../db/cargar-modelo.js';
 import { GASTOS_PERSONALES } from '../contable/modelos.js';
 import { resumenGastos } from '../contable/gastos.js';
 import { RepositorioGastos } from '../db/repositorio-gastos.js';
+import { RepositorioPlanificacion } from '../db/repositorio-planificacion.js';
+import { compararMeses, estadoPresupuestos } from '../contable/planificacion.js';
+import { interpretarExtracto } from '../contable/extracto-texto.js';
+import { PdfIlegibleError, textoDePdf } from '../importacion/pdf.js';
 
 /*
  * Local HTTP API (/v1) and the web screens (/). Every /v1 route needs the X-API-Key header. Bodies, keys and
@@ -69,6 +73,30 @@ const resultado = (r: { ok: boolean }, status = 201) => {
 const Fecha = z.iso.date();
 const Importe = z.string().regex(/^(0|[1-9]\d{0,14})\.\d{2}$/, 'canonical amount, e.g. 1234.50');
 const Periodo = z.object({ desde: Fecha, hasta: Fecha });
+const Mes = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'month, e.g. 2026-12');
+const ImportePositivo = Importe.refine((v) => v !== '0.00', 'must be more than zero');
+const Sentido = z.enum(['ENTRADA', 'SALIDA']);
+const ColumnasExtracto = z.object({
+  fecha: z.number().int().min(0),
+  descripcion: z.number().int().min(0),
+  importe: z.number().int().min(0).optional(),
+  importe2: z.number().int().min(0).optional(),
+  debito: z.number().int().min(0).optional(),
+  credito: z.number().int().min(0).optional(),
+});
+/** Today in this PC's time zone, for due dates when the screen does not send it. */
+const hoyLocal = (): string => {
+  const d = new Date();
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+};
+const finDeMes = (mes: string): string => {
+  const [a, m] = mes.split('-').map(Number);
+  return `${mes}-${String(new Date(Date.UTC(a ?? 0, m ?? 0, 0)).getUTCDate()).padStart(2, '0')}`;
+};
+const mesAnterior = (mes: string): string => {
+  const [a = 0, m = 1] = mes.split('-').map(Number);
+  return m === 1 ? `${String(a - 1)}-12` : `${String(a)}-${String(m - 1).padStart(2, '0')}`;
+};
 const Linea = z.object({ cuenta: z.string().min(1), debe: Importe, haber: Importe });
 const Alicuotas = z.record(z.string().regex(/^\d{1,2}(\.\d{1,2})?$/), z.string().min(1));
 
@@ -145,6 +173,60 @@ const Esquemas = {
     }),
   ),
   conciliacion: z.object({ extractoLineaId: z.uuid(), asientoId: z.uuid(), orden: z.number().int().min(0) }),
+  presupuesto: z.object({ categoria: z.string().min(1), tope: Importe }),
+  fijo: z.object({
+    nombre: z.string().trim().min(1).max(100),
+    categoria: z.string().min(1),
+    medio: z.string().min(1),
+    importe: ImportePositivo,
+    dia: z.number().int().min(1).max(28),
+    desde: Mes,
+    cuotas: z.number().int().min(1).max(120).nullable().default(null),
+  }),
+  pagoFijo: z.object({ mes: Mes, fecha: Fecha, importe: ImportePositivo.optional() }),
+  meta: z.object({
+    nombre: z.string().trim().min(1).max(100),
+    objetivo: ImportePositivo,
+    fechaLimite: Fecha.nullable().default(null),
+  }),
+  movimientoMeta: z.object({
+    tipo: z.enum(['APORTE', 'RETIRO']),
+    importe: ImportePositivo,
+    fecha: Fecha,
+    medio: z.string().min(1),
+  }),
+  vistaPrevia: z.object({
+    medio: z.string().min(1),
+    texto: z
+      .string()
+      .min(1)
+      .max(4 * 1024 * 1024)
+      .optional(),
+    // A statement PDF as base64 (text PDFs only, not scanned images).
+    pdf: z
+      .base64()
+      .max(8 * 1024 * 1024)
+      .optional(),
+    columnas: ColumnasExtracto.optional(),
+    positivos: Sentido.optional(),
+  }),
+  importacion: z.object({
+    medio: z.string().min(1),
+    lineas: z
+      .array(
+        z.object({
+          linea: z.number().int().min(0),
+          fecha: Fecha,
+          descripcion: z.string().trim().min(1).max(200),
+          importe: ImportePositivo,
+          sentido: Sentido,
+          categoria: z.string().min(1),
+          fijoId: z.uuid().optional(),
+        }),
+      )
+      .min(1)
+      .max(5000),
+  }),
   gasto: z.object({
     fecha: Fecha,
     importe: Importe.refine((v) => v !== '0.00', 'must be more than zero'),
@@ -190,6 +272,9 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
   const compras = new RepositorioCompras(o.db, contable);
   const tesoreria = new RepositorioTesoreria(o.db, contable);
   const gastos = new RepositorioGastos(o.db, contable);
+  const plan = new RepositorioPlanificacion(o.db, contable, gastos);
+  const resumenDelMes = (e: string, mes: string) =>
+    resumenGastos(contable.planDeCuentas(e), contable.asientos(e, `${mes}-01`, finDeMes(mes)));
   const clave = huella(o.apiKey);
 
   // Screens: static files, no data inside; every data call from the page goes to /v1 with the key.
@@ -307,6 +392,86 @@ export function crearServidor(o: OpcionesServidor): FastifyInstance {
     const p = periodo(req);
     return ok(resumenGastos(contable.planDeCuentas(e), contable.asientos(e, p.desde, p.hasta)));
   });
+
+  // ---- presupuestos, fijos y cuotas, metas, comparación e importación de resúmenes
+  const qMes = (req: FastifyRequest) => leer(z.object({ mes: Mes, hoy: Fecha.optional() }), req.query);
+  ruta('GET', '/presupuestos', (req, e) => {
+    const { mes } = qMes(req);
+    return ok(estadoPresupuestos(plan.presupuestos(e), resumenDelMes(e, mes).porCategoria));
+  });
+  ruta('POST', '/presupuestos', (req, e) => {
+    const p = leer(Esquemas.presupuesto, req.body);
+    return resultado(plan.fijarPresupuesto(e, p.categoria, p.tope));
+  });
+  ruta('GET', '/fijos', (req, e) => {
+    const q = qMes(req);
+    return ok(plan.fijosDelMes(e, q.mes, q.hoy ?? hoyLocal()));
+  });
+  ruta('POST', '/fijos', (req, e) => resultado(plan.crearFijo(e, leer(Esquemas.fijo, req.body))));
+  ruta('POST', '/fijos/:fijoId/baja', (req, e) =>
+    resultado(plan.darDeBajaFijo(e, param(req, 'fijoId'), leer(z.object({ desde: Mes }), req.body).desde)),
+  );
+  ruta('POST', '/fijos/:fijoId/pago', (req, e) => {
+    const p = leer(Esquemas.pagoFijo, req.body);
+    return resultado(
+      plan.pagarFijo(e, param(req, 'fijoId'), p.mes, {
+        fecha: p.fecha,
+        ...(p.importe === undefined ? {} : { importe: p.importe }),
+      }),
+    );
+  });
+  ruta('GET', '/metas', (req, e) =>
+    ok(plan.metas(e, leer(z.object({ hoy: Fecha.optional() }), req.query).hoy ?? hoyLocal())),
+  );
+  ruta('POST', '/metas', (req, e) => resultado(plan.crearMeta(e, leer(Esquemas.meta, req.body))));
+  ruta('POST', '/metas/:metaId/movimientos', (req, e) =>
+    resultado(plan.moverMeta(e, param(req, 'metaId'), leer(Esquemas.movimientoMeta, req.body))),
+  );
+  ruta('GET', '/comparacion', (req, e) => {
+    const { mes } = qMes(req);
+    return ok({
+      mes,
+      anterior: mesAnterior(mes),
+      filas: compararMeses(
+        resumenDelMes(e, mes).porCategoria,
+        resumenDelMes(e, mesAnterior(mes)).porCategoria,
+      ),
+    });
+  });
+  ruta(
+    'POST',
+    '/importaciones/vista-previa',
+    async (req, e) => {
+      const v = leer(Esquemas.vistaPrevia, req.body);
+      let texto = v.texto;
+      if (v.pdf !== undefined) {
+        try {
+          texto = await textoDePdf(Buffer.from(v.pdf, 'base64'));
+        } catch (error) {
+          if (error instanceof PdfIlegibleError) return fallar(422, 'PDF_ILEGIBLE');
+          throw error;
+        }
+      }
+      if (texto === undefined)
+        return fallar(400, 'VALIDACION', { errores: [{ campo: 'texto', mensaje: 'texto o pdf' }] });
+      const r = interpretarExtracto(texto, {
+        ...(v.columnas === undefined ? {} : { columnas: v.columnas }),
+        ...(v.positivos === undefined ? {} : { positivos: v.positivos }),
+      });
+      return ok({ ...r, filas: plan.vistaPrevia(e, v.medio, r.filas) });
+    },
+    6 * 1024 * 1024,
+  );
+  ruta(
+    'POST',
+    '/importaciones',
+    (req, e) => {
+      const i = leer(Esquemas.importacion, req.body);
+      return resultado(plan.importar(e, i.medio, i.lineas));
+    },
+    6 * 1024 * 1024,
+  );
+
   app.get('/v1/empresas/:empresaId/gastos/:gastoId/adjunto', (req, reply) => {
     const { empresaId, gastoId } = req.params as { empresaId: string; gastoId: string };
     const a = gastos.adjunto(empresaId, gastoId);

@@ -34,6 +34,8 @@ function leerImporte(t) {
   let s = String(t).trim().replace(/\s/g, '');
   if (s === '') return '0.00';
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  // "1.200.000" is how a thousand-separated amount is typed in Argentina.
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   const m = /^(\d+)(?:\.(\d{1,2}))?$/.exec(s);
   if (m === null) return null;
   const entero = m[1].replace(/^0+(?=\d)/, '');
@@ -65,6 +67,10 @@ const MENSAJES = {
   VALIDACION: 'Hay datos incompletos o con formato incorrecto.',
   CATEGORIA_INVALIDA: 'Elegí en qué gastaste.',
   MEDIO_INVALIDO: 'Elegí con qué pagaste.',
+  PDF_ILEGIBLE: 'No se pudo leer el PDF. Si es una foto escaneada no tiene texto: probá copiando las filas.',
+  FIJO_YA_PAGADO: 'Ese mes ya estaba pagado.',
+  RETIRO_MAYOR_QUE_LO_AHORRADO: 'No podés sacar más de lo que ahorraste para esa meta.',
+  SIN_CUENTA_AHORROS: 'Falta la cuenta Ahorros: agregala desde la pantalla Ahorro.',
   ADJUNTO_INVALIDO: 'El ticket tiene que ser una foto (JPG, PNG o WEBP) o un PDF de hasta 8 MB.',
 };
 
@@ -411,6 +417,7 @@ function vistaInicio() {
   const barras = el('div');
   const lista = el('div');
   const visor = el('div');
+  const avisos = el('div');
 
   // ---- quick expense form
   const monto = el('input', {
@@ -488,11 +495,17 @@ function vistaInicio() {
   const refrescar = async () => {
     tituloMes.textContent = nombreMes(mes);
     const q = `desde=${mes}-01&hasta=${finDeMes(mes)}`;
-    const [resumen, gastos] = await Promise.all([
+    const [resumen, gastos, fijos, presupuestos, comparacion] = await Promise.all([
       intentar(() => api('GET', deEmpresa(`/resumen?${q}`))),
       intentar(() => api('GET', deEmpresa(`/gastos?${q}`))),
+      intentar(() => api('GET', deEmpresa(`/fijos?mes=${mes}&hoy=${hoy()}`))),
+      intentar(() => api('GET', deEmpresa(`/presupuestos?mes=${mes}`))),
+      intentar(() => api('GET', deEmpresa(`/comparacion?mes=${mes}`))),
     ]);
     if (!resumen || !gastos) return;
+    avisos.replaceChildren(...avisosDelMes(fijos ?? [], presupuestos ?? [], mes, refrescar));
+    const difPorCategoria = new Map((comparacion?.filas ?? []).map((f) => [f.codigo, f.diferencia]));
+    const mesAnterior = comparacion ? MESES[Number(comparacion.anterior.slice(5, 7)) - 1] : '';
     const negativa = resumen.diferencia.startsWith('-');
     const sinIngresos = resumen.ingresos === '0.00';
     tiles.replaceChildren(
@@ -544,6 +557,7 @@ function vistaInicio() {
                 el('span', { class: 'barra-pista' }, barra),
                 el('span', { class: 'barra-valor' }, signoPesos(c.total)),
                 el('span', { class: 'barra-pct' }, `${String(pct).replace('.', ',')}%`),
+                textoDiferencia(difPorCategoria.get(c.codigo), mesAnterior),
               );
             }),
           ),
@@ -680,6 +694,7 @@ function vistaInicio() {
         )
       : null,
     tiles,
+    avisos,
     visor,
     el(
       'div',
@@ -704,6 +719,775 @@ function vistaInicio() {
   );
   void refrescar();
   monto.focus();
+}
+
+/** "+ $ 8.000,00 vs noviembre" (more spending) or "− $ 2.000,00 vs noviembre" (less). */
+function textoDiferencia(diferencia, mesAnterior) {
+  if (diferencia === undefined || diferencia === '0.00' || !mesAnterior)
+    return el('span', { class: 'barra-dif' }, '');
+  const menos = diferencia.startsWith('-');
+  return el(
+    'span',
+    { class: `barra-dif ${menos ? 'menos' : 'mas'}` },
+    `${menos ? '▼' : '▲'} ${signoPesos(diferencia.replace('-', ''))} vs ${mesAnterior}`,
+  );
+}
+
+/** Warnings for the month: fixed expenses late or due soon (with a Pay button) and budgets near or over. */
+function avisosDelMes(fijos, presupuestos, mes, alCambiar) {
+  const nombre = (codigo) => estado.cuentas.find((c) => c.codigo === codigo)?.nombre ?? codigo;
+  const items = [];
+  for (const f of fijos) {
+    if (f.estado !== 'VENCIDO' && f.estado !== 'VENCE_PRONTO') continue;
+    const cuando = `${f.vencimiento.slice(8, 10)}/${f.vencimiento.slice(5, 7)}`;
+    items.push(
+      el(
+        'li',
+        { class: f.estado === 'VENCIDO' ? 'aviso-mal' : 'aviso-atencion' },
+        el(
+          'span',
+          {},
+          `${f.estado === 'VENCIDO' ? 'Venció' : 'Vence'} el ${cuando}: ${f.fijo.nombre}${f.cuota ? ` (cuota ${f.cuota}/${f.fijo.cuotas})` : ''}, ${signoPesos(f.fijo.importe)}`,
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'secundario chico',
+            onclick: async () => {
+              if (
+                await intentar(
+                  () => api('POST', deEmpresa(`/fijos/${f.fijo.id}/pago`), { mes, fecha: hoy() }),
+                  `${f.fijo.nombre}: pagado`,
+                )
+              )
+                void alCambiar();
+            },
+          },
+          'Ya lo pagué',
+        ),
+      ),
+    );
+  }
+  for (const p of presupuestos) {
+    if (p.estado === 'OK') continue;
+    items.push(
+      el(
+        'li',
+        { class: p.estado === 'EXCEDIDO' ? 'aviso-mal' : 'aviso-atencion' },
+        el(
+          'span',
+          {},
+          p.estado === 'EXCEDIDO'
+            ? `Te pasaste del presupuesto de ${nombre(p.categoria)}: ${signoPesos(p.gastado)} de ${signoPesos(p.tope)}`
+            : `Llevás el ${p.porcentaje}% del presupuesto de ${nombre(p.categoria)}: te quedan ${signoPesos(p.restante)}`,
+        ),
+      ),
+    );
+  }
+  return items.length === 0
+    ? []
+    : [
+        el(
+          'div',
+          { class: 'tarjeta' },
+          el('h3', {}, 'Para tener en cuenta'),
+          el('ul', { class: 'avisos' }, items),
+        ),
+      ];
+}
+
+/** Select with the expense categories grouped as on the home screen. */
+function selectorCategoria(valor = '') {
+  return el(
+    'select',
+    {},
+    el('option', { value: '' }, '— elegí —'),
+    categoriasDeGasto().map(([grupo, cs]) =>
+      el(
+        'optgroup',
+        { label: grupo },
+        cs.map((c) => el('option', { value: c.codigo, selected: c.codigo === valor }, c.nombre)),
+      ),
+    ),
+  );
+}
+
+function selectorMedio(valor = '') {
+  const medios = mediosDePago();
+  return el(
+    'select',
+    {},
+    medios.map((m, i) =>
+      el('option', { value: m.codigo, selected: valor ? m.codigo === valor : i === 0 }, m.nombre),
+    ),
+  );
+}
+
+/** Progress bar (one series, one color) with its label; `estado` colors the fill only for near/over budget. */
+function barraProgreso(porcentaje, estadoBarra = '') {
+  const barra = el('span', { class: `barra ${estadoBarra}` });
+  barra.style.setProperty('--ancho', `${Math.min(100, Number(porcentaje))}%`);
+  return el('span', { class: 'barra-pista ancha' }, barra);
+}
+
+const mesActual = () => hoy().slice(0, 7);
+
+// ---------------------------------------------------------------- presupuesto
+
+function vistaPresupuesto() {
+  const contenido = el('div');
+  const categoria = selectorCategoria();
+  const tope = el('input', { inputmode: 'decimal', placeholder: '0,00', size: 12 });
+  const refrescar = async () => {
+    const filas = (await intentar(() => api('GET', deEmpresa(`/presupuestos?mes=${mesActual()}`)))) ?? [];
+    const nombre = (codigo) => estado.cuentas.find((c) => c.codigo === codigo)?.nombre ?? codigo;
+    contenido.replaceChildren(
+      filas.length === 0
+        ? el(
+            'p',
+            { class: 'ayuda' },
+            'Todavía no pusiste ningún tope. Elegí una categoría y cuánto querés gastar por mes como máximo.',
+          )
+        : el(
+            'ul',
+            { class: 'presupuestos' },
+            filas.map((p) =>
+              el(
+                'li',
+                {},
+                el('span', { class: 'barra-nombre' }, nombre(p.categoria)),
+                barraProgreso(
+                  p.porcentaje,
+                  p.estado === 'EXCEDIDO' ? 'excedido' : p.estado === 'CERCA' ? 'cerca' : '',
+                ),
+                el('span', { class: 'barra-valor' }, `${signoPesos(p.gastado)} de ${signoPesos(p.tope)}`),
+                el(
+                  'span',
+                  { class: `estado-chip ${p.estado.toLowerCase()}` },
+                  p.estado === 'EXCEDIDO'
+                    ? `Te pasaste ${signoPesos(p.restante.replace('-', ''))}`
+                    : p.estado === 'CERCA'
+                      ? `Quedan ${signoPesos(p.restante)}`
+                      : `Quedan ${signoPesos(p.restante)}`,
+                ),
+                el(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'secundario chico',
+                    onclick: async () => {
+                      if (
+                        await intentar(
+                          () =>
+                            api('POST', deEmpresa('/presupuestos'), { categoria: p.categoria, tope: '0.00' }),
+                          'Tope quitado',
+                        )
+                      )
+                        void refrescar();
+                    },
+                  },
+                  'Quitar',
+                ),
+              ),
+            ),
+          ),
+    );
+  };
+  pantalla(
+    el('h2', { class: 'titulo-grande' }, `Presupuesto de ${nombreMes(mesActual())}`),
+    el(
+      'p',
+      { class: 'ayuda' },
+      'Un tope por mes para cada categoría. En Inicio te avisa cuando llegás al 80 % y cuando te pasás.',
+    ),
+    el('div', { class: 'tarjeta' }, contenido),
+    el(
+      'div',
+      { class: 'tarjeta' },
+      el('h3', {}, 'Poner o cambiar un tope'),
+      el(
+        'div',
+        { class: 'fila' },
+        el('label', {}, 'Categoría', categoria),
+        el('label', {}, 'Tope por mes', tope),
+        el(
+          'button',
+          {
+            type: 'button',
+            onclick: async () => {
+              const importe = leerImporte(tope.value);
+              if (!categoria.value) return avisar('Elegí la categoría', 'mal');
+              if (importe === null || importe === '0.00') return avisar('Escribí el tope', 'mal');
+              if (
+                await intentar(
+                  () =>
+                    api('POST', deEmpresa('/presupuestos'), { categoria: categoria.value, tope: importe }),
+                  'Tope guardado',
+                )
+              ) {
+                tope.value = '';
+                void refrescar();
+              }
+            },
+          },
+          'Guardar',
+        ),
+      ),
+    ),
+  );
+  void refrescar();
+}
+
+// ---------------------------------------------------------------- fijos y cuotas
+
+const ESTADOS_FIJO = {
+  PAGADO: 'Pagado',
+  VENCIDO: 'Vencido',
+  VENCE_PRONTO: 'Vence pronto',
+  PENDIENTE: 'Pendiente',
+};
+
+function vistaFijos() {
+  let mes = mesActual();
+  const titulo = el('h2', { class: 'titulo-grande' });
+  const contenido = el('div');
+  const f = {
+    nombre: el('input', { size: 20, placeholder: 'Ej.: Alquiler, Netflix, Edenor' }),
+    importe: el('input', { inputmode: 'decimal', placeholder: '0,00', size: 12 }),
+    dia: el('input', { type: 'number', min: 1, max: 28, value: 10, size: 3 }),
+    categoria: selectorCategoria(),
+    medio: selectorMedio(),
+    cuotas: el('input', { type: 'number', min: 1, max: 120, size: 4, placeholder: 'Sin fin' }),
+    desde: el('input', { type: 'month', value: mesActual() }),
+  };
+  const refrescar = async () => {
+    titulo.textContent = `Gastos fijos y cuotas · ${nombreMes(mes)}`;
+    const filas = (await intentar(() => api('GET', deEmpresa(`/fijos?mes=${mes}&hoy=${hoy()}`)))) ?? [];
+    contenido.replaceChildren(
+      filas.length === 0
+        ? el('p', { class: 'ayuda' }, 'No hay gastos fijos ni cuotas para este mes.')
+        : el(
+            'ul',
+            { class: 'movimientos' },
+            filas.map((x) =>
+              el(
+                'li',
+                {},
+                el(
+                  'span',
+                  { class: 'mov-fecha' },
+                  `${x.vencimiento.slice(8, 10)}/${x.vencimiento.slice(5, 7)}`,
+                ),
+                el(
+                  'span',
+                  { class: 'mov-texto' },
+                  el('strong', {}, x.fijo.nombre),
+                  el('small', {}, x.cuota ? `Cuota ${x.cuota} de ${x.fijo.cuotas}` : 'Todos los meses'),
+                ),
+                el('span', { class: 'mov-importe' }, signoPesos(x.fijo.importe)),
+                el(
+                  'span',
+                  { class: 'mov-acciones' },
+                  el('span', { class: `estado-chip ${x.estado.toLowerCase()}` }, ESTADOS_FIJO[x.estado]),
+                  x.estado === 'PAGADO'
+                    ? null
+                    : el(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'secundario chico',
+                          onclick: async () => {
+                            const fecha = mes === mesActual() ? hoy() : x.vencimiento;
+                            if (
+                              await intentar(
+                                () => api('POST', deEmpresa(`/fijos/${x.fijo.id}/pago`), { mes, fecha }),
+                                'Pagado',
+                              )
+                            )
+                              void refrescar();
+                          },
+                        },
+                        'Ya lo pagué',
+                      ),
+                  el(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'secundario chico',
+                      onclick: async () => {
+                        if (
+                          await intentar(
+                            () =>
+                              api('POST', deEmpresa(`/fijos/${x.fijo.id}/baja`), { desde: moverMes(mes, 1) }),
+                            'Listo, deja de aparecer desde el mes que viene',
+                          )
+                        )
+                          void refrescar();
+                      },
+                    },
+                    'Dar de baja',
+                  ),
+                ),
+              ),
+            ),
+          ),
+    );
+  };
+  pantalla(
+    el(
+      'div',
+      { class: 'encabezado-mes' },
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'secundario',
+          'aria-label': 'Mes anterior',
+          onclick: () => {
+            mes = moverMes(mes, -1);
+            void refrescar();
+          },
+        },
+        '‹',
+      ),
+      titulo,
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'secundario',
+          'aria-label': 'Mes siguiente',
+          onclick: () => {
+            mes = moverMes(mes, 1);
+            void refrescar();
+          },
+        },
+        '›',
+      ),
+    ),
+    el(
+      'p',
+      { class: 'ayuda' },
+      'Alquiler, servicios, suscripciones y compras en cuotas. Te avisa en Inicio 3 días antes del vencimiento. Si se debitan solos, al importar el resumen se marcan como pagados.',
+    ),
+    el('div', { class: 'tarjeta' }, contenido),
+    el(
+      'div',
+      { class: 'tarjeta' },
+      el('h3', {}, 'Agregar un gasto fijo o una compra en cuotas'),
+      el(
+        'div',
+        { class: 'fila' },
+        el('label', {}, 'Nombre', f.nombre),
+        el('label', {}, 'Monto por mes', f.importe),
+        el('label', {}, 'Vence el día', f.dia),
+        el('label', {}, 'Categoría', f.categoria),
+        el('label', {}, 'Se paga con', f.medio),
+        el('label', {}, 'Cuotas (vacío = todos los meses)', f.cuotas),
+        el('label', {}, 'Desde', f.desde),
+      ),
+      el(
+        'button',
+        {
+          type: 'button',
+          onclick: async () => {
+            const importe = leerImporte(f.importe.value);
+            if (importe === null || importe === '0.00') return avisar('Escribí el monto', 'mal');
+            const r = await intentar(
+              () =>
+                api('POST', deEmpresa('/fijos'), {
+                  nombre: f.nombre.value,
+                  importe,
+                  dia: Number(f.dia.value),
+                  categoria: f.categoria.value,
+                  medio: f.medio.value,
+                  desde: f.desde.value,
+                  cuotas: f.cuotas.value ? Number(f.cuotas.value) : null,
+                }),
+              'Gasto fijo agregado',
+            );
+            if (r) {
+              f.nombre.value = '';
+              f.importe.value = '';
+              f.cuotas.value = '';
+              void refrescar();
+            }
+          },
+        },
+        'Agregar',
+      ),
+    ),
+  );
+  void refrescar();
+}
+
+// ---------------------------------------------------------------- ahorro
+
+function vistaAhorro() {
+  const contenido = el('div');
+  const m = {
+    nombre: el('input', { size: 20, placeholder: 'Ej.: Vacaciones' }),
+    objetivo: el('input', { inputmode: 'decimal', placeholder: '0,00', size: 12 }),
+    fecha: el('input', { type: 'date' }),
+  };
+  const sinCuenta = !estado.cuentas.some((c) => c.codigo === '1.1.04');
+  const refrescar = async () => {
+    const metas = (await intentar(() => api('GET', deEmpresa(`/metas?hoy=${hoy()}`)))) ?? [];
+    contenido.replaceChildren(
+      ...(metas.length === 0
+        ? [el('p', { class: 'ayuda' }, 'Todavía no tenés metas. Creá una abajo.')]
+        : metas.map((meta) => {
+            const monto = el('input', { inputmode: 'decimal', placeholder: '0,00', size: 10 });
+            const medio = selectorMedio();
+            const mover = (tipo) => async () => {
+              const importe = leerImporte(monto.value);
+              if (importe === null || importe === '0.00') return avisar('Escribí el monto', 'mal');
+              if (
+                await intentar(
+                  () =>
+                    api('POST', deEmpresa(`/metas/${meta.id}/movimientos`), {
+                      tipo,
+                      importe,
+                      fecha: hoy(),
+                      medio: medio.value,
+                    }),
+                  tipo === 'APORTE' ? '¡Bien! Sumado a la meta' : 'Retiro registrado',
+                )
+              )
+                void refrescar();
+            };
+            const a = meta.avance;
+            return el(
+              'div',
+              { class: 'tarjeta meta' },
+              el(
+                'div',
+                { class: 'fila meta-titulo' },
+                el('h3', {}, meta.nombre),
+                a.cumplida ? el('span', { class: 'estado-chip pagado' }, '¡Meta cumplida!') : null,
+              ),
+              barraProgreso(a.porcentaje),
+              el(
+                'p',
+                {},
+                `Llevás ${signoPesos(a.ahorrado)} de ${signoPesos(meta.objetivo)} (${a.porcentaje}%).`,
+                a.cumplida ? '' : ` Te faltan ${signoPesos(a.falta)}.`,
+                a.porMes
+                  ? ` Para llegar al ${meta.fechaLimite.slice(8, 10)}/${meta.fechaLimite.slice(5, 7)}/${meta.fechaLimite.slice(0, 4)}, separá ${signoPesos(a.porMes)} por mes.`
+                  : '',
+              ),
+              el(
+                'div',
+                { class: 'fila' },
+                el('label', {}, 'Monto', monto),
+                el('label', {}, 'Desde / hacia', medio),
+                el('button', { type: 'button', onclick: mover('APORTE') }, 'Ahorré'),
+                el('button', { type: 'button', class: 'secundario', onclick: mover('RETIRO') }, 'Saqué'),
+              ),
+            );
+          })),
+    );
+  };
+  pantalla(
+    el('h2', { class: 'titulo-grande' }, 'Metas de ahorro'),
+    el(
+      'p',
+      { class: 'ayuda' },
+      'Cuando ahorrás, la plata pasa de tu banco o efectivo a la cuenta Ahorros. Así se ve cuánto llevás y cuánto te falta.',
+    ),
+    sinCuenta
+      ? el(
+          'div',
+          { class: 'tarjeta' },
+          el('p', {}, 'Para usar metas hace falta la cuenta Ahorros.'),
+          el(
+            'button',
+            {
+              type: 'button',
+              onclick: async () => {
+                const r = await intentar(
+                  () => api('POST', deEmpresa('/gastos-personales')),
+                  'Cuenta Ahorros agregada',
+                );
+                if (r) {
+                  estado.cuentas = r;
+                  vistaAhorro();
+                }
+              },
+            },
+            'Agregarla',
+          ),
+        )
+      : null,
+    contenido,
+    el(
+      'div',
+      { class: 'tarjeta' },
+      el('h3', {}, 'Nueva meta'),
+      el(
+        'div',
+        { class: 'fila' },
+        el('label', {}, '¿Para qué?', m.nombre),
+        el('label', {}, '¿Cuánto querés juntar?', m.objetivo),
+        el('label', {}, '¿Para cuándo? (opcional)', m.fecha),
+        el(
+          'button',
+          {
+            type: 'button',
+            onclick: async () => {
+              const objetivo = leerImporte(m.objetivo.value);
+              if (objetivo === null || objetivo === '0.00')
+                return avisar('Escribí cuánto querés juntar', 'mal');
+              if (
+                await intentar(
+                  () =>
+                    api('POST', deEmpresa('/metas'), {
+                      nombre: m.nombre.value,
+                      objetivo,
+                      fechaLimite: m.fecha.value || null,
+                    }),
+                  'Meta creada',
+                )
+              ) {
+                m.nombre.value = '';
+                m.objetivo.value = '';
+                m.fecha.value = '';
+                void refrescar();
+              }
+            },
+          },
+          'Crear meta',
+        ),
+      ),
+    ),
+  );
+  void refrescar();
+}
+
+// ---------------------------------------------------------------- importar resúmenes
+
+const leerArchivoBase64 = (archivo) =>
+  new Promise((ok, mal) => {
+    const lector = new FileReader();
+    lector.onload = () => ok(String(lector.result).split(',')[1] ?? '');
+    lector.onerror = mal;
+    lector.readAsDataURL(archivo);
+  });
+const leerArchivoTexto = (archivo) =>
+  new Promise((ok, mal) => {
+    const lector = new FileReader();
+    lector.onload = () => ok(String(lector.result));
+    lector.onerror = mal;
+    lector.readAsText(archivo);
+  });
+
+const MOTIVOS_LINEA = {
+  FECHA_ILEGIBLE: 'no se entiende la fecha',
+  IMPORTE_ILEGIBLE: 'no se entiende el importe',
+  SIN_IMPORTE_EN_PESOS: 'solo tiene importe en dólares',
+};
+
+function vistaImportar() {
+  const medio = selectorMedio();
+  const archivo = el('input', { type: 'file', accept: '.pdf,.csv,.txt,application/pdf,text/csv' });
+  const texto = el('textarea', {
+    rows: 6,
+    placeholder: 'O pegá acá las filas copiadas del resumen, con la fila de títulos.',
+  });
+  const invertir = el('input', { type: 'checkbox' });
+  const resultado = el('div');
+  // Sign meaning the server detected on the first preview; the checkbox flips it.
+  let automatico = null;
+
+  const fijosPorId = new Map();
+  const vistaPrevia = async (positivos) => {
+    if (!positivos) {
+      automatico = null;
+      invertir.checked = false;
+    }
+    let cuerpo;
+    const f = archivo.files?.[0];
+    if (f && /\.pdf$/i.test(f.name)) cuerpo = { pdf: await leerArchivoBase64(f) };
+    else if (f) cuerpo = { texto: await leerArchivoTexto(f) };
+    else if (texto.value.trim()) cuerpo = { texto: texto.value };
+    else return avisar('Elegí el archivo o pegá las filas', 'mal');
+    const r = await intentar(() =>
+      api('POST', deEmpresa('/importaciones/vista-previa'), {
+        medio: medio.value,
+        ...cuerpo,
+        ...(positivos ? { positivos } : {}),
+      }),
+    );
+    if (!r) return;
+    automatico ??= r.positivos;
+    const fijos =
+      (await intentar(() => api('GET', deEmpresa(`/fijos?mes=${mesActual()}&hoy=${hoy()}`)))) ?? [];
+    for (const x of fijos) fijosPorId.set(x.fijo.id, x.fijo.nombre);
+    mostrar_(r);
+  };
+
+  const mostrar_ = (r) => {
+    if (!r.columnas) {
+      resultado.replaceChildren(
+        el(
+          'div',
+          { class: 'tarjeta' },
+          el(
+            'p',
+            {},
+            'No encontré la fila de títulos (Fecha, Descripción, Importe…). Copiá también esa fila, o mandame cómo se llaman las columnas.',
+          ),
+        ),
+      );
+      return;
+    }
+    const ingresos = estado.cuentas.filter((c) => c.imputable && c.tipo === 'RESULTADO_POSITIVO');
+    const filas = r.filas.map((f) => {
+      const usar = el('input', { type: 'checkbox', checked: !f.yaImportada, disabled: f.yaImportada });
+      const cat =
+        f.sentido === 'SALIDA'
+          ? selectorCategoria(f.categoriaSugerida ?? '')
+          : el(
+              'select',
+              {},
+              el('option', { value: '' }, '— elegí —'),
+              ingresos.map((c) =>
+                el('option', { value: c.codigo, selected: c.codigo === f.categoriaSugerida }, c.nombre),
+              ),
+            );
+      return { f, usar, cat };
+    });
+    const nuevas = filas.filter((x) => !x.f.yaImportada).length;
+    resultado.replaceChildren(
+      el(
+        'div',
+        { class: 'tarjeta' },
+        el(
+          'p',
+          {},
+          `${r.perfil ? `Reconocí el formato de ${r.perfil === 'macro' ? 'Macro' : 'Santander'}. ` : ''}Encontré ${r.filas.length} movimientos; ${nuevas} son nuevos.`,
+          r.errores.length
+            ? ` ${r.errores.length === 1 ? '1 línea no se puede importar' : `${r.errores.length} líneas no se pueden importar`} (${[...new Set(r.errores.map((e) => MOTIVOS_LINEA[e.motivo]))].join(', ')}).`
+            : '',
+        ),
+        el(
+          'label',
+          { class: 'en-linea' },
+          invertir,
+          automatico === 'SALIDA'
+            ? 'En este archivo los gastos figuran en negativo'
+            : 'En este archivo los gastos figuran en positivo (resumen de tarjeta)',
+        ),
+        el(
+          'table',
+          {},
+          el(
+            'thead',
+            {},
+            el(
+              'tr',
+              {},
+              ['', 'Fecha', 'Detalle', 'Importe', 'Categoría', ''].map((t) => el('th', {}, t)),
+            ),
+          ),
+          el(
+            'tbody',
+            {},
+            filas.map(({ f, usar, cat }) =>
+              el(
+                'tr',
+                { class: f.yaImportada ? 'anulado' : '' },
+                el('td', {}, usar),
+                el('td', {}, `${f.fecha.slice(8, 10)}/${f.fecha.slice(5, 7)}`),
+                el('td', {}, f.descripcion),
+                el(
+                  'td',
+                  { class: `num ${f.sentido === 'ENTRADA' ? 'entrada' : ''}` },
+                  `${f.sentido === 'ENTRADA' ? '+' : '−'} ${signoPesos(f.importe)}`,
+                ),
+                el('td', {}, f.yaImportada ? 'Ya importado' : cat),
+                el(
+                  'td',
+                  {},
+                  f.fijoSugerido
+                    ? el(
+                        'span',
+                        { class: 'estado-chip pagado' },
+                        `Paga: ${fijosPorId.get(f.fijoSugerido) ?? 'gasto fijo'}`,
+                      )
+                    : '',
+                ),
+              ),
+            ),
+          ),
+        ),
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'grande',
+            onclick: async () => {
+              const elegidas = filas.filter((x) => x.usar.checked && !x.f.yaImportada);
+              const sinCategoria = elegidas.filter((x) => !x.cat.value).length;
+              if (elegidas.length === 0) return avisar('No hay movimientos elegidos', 'mal');
+              if (sinCategoria > 0)
+                return avisar(`Falta la categoría en ${sinCategoria} movimientos (o destildalos)`, 'mal');
+              const r2 = await intentar(() =>
+                api('POST', deEmpresa('/importaciones'), {
+                  medio: medio.value,
+                  lineas: elegidas.map(({ f, cat }) => ({
+                    linea: f.linea,
+                    fecha: f.fecha,
+                    descripcion: f.descripcion,
+                    importe: f.importe,
+                    sentido: f.sentido,
+                    categoria: cat.value,
+                    ...(f.fijoSugerido ? { fijoId: f.fijoSugerido } : {}),
+                  })),
+                }),
+              );
+              if (r2) {
+                avisar(
+                  `Listo: ${r2.valor.importadas} movimientos importados${r2.valor.yaEstaban ? `, ${r2.valor.yaEstaban} ya estaban` : ''}.`,
+                );
+                archivo.value = '';
+                texto.value = '';
+                resultado.replaceChildren();
+              }
+            },
+          },
+          'Importar los elegidos',
+        ),
+      ),
+    );
+  };
+  invertir.addEventListener('change', () => {
+    if (!automatico) return;
+    void vistaPrevia(invertir.checked ? (automatico === 'SALIDA' ? 'ENTRADA' : 'SALIDA') : automatico);
+  });
+
+  pantalla(
+    el('h2', { class: 'titulo-grande' }, 'Importar un resumen'),
+    el(
+      'p',
+      { class: 'ayuda' },
+      'Subí el PDF (Macro) o el CSV, o copiá las filas desde Excel o desde la pantalla (Santander, Mercado Pago) y pegalas abajo. Antes de guardar ves todo y elegís la categoría; la próxima vez se acuerda. Importar dos veces el mismo resumen no duplica nada.',
+    ),
+    el(
+      'div',
+      { class: 'tarjeta' },
+      el(
+        'div',
+        { class: 'fila' },
+        el('label', {}, '¿De qué cuenta es?', medio),
+        el('label', {}, 'Archivo (PDF o CSV)', archivo),
+      ),
+      texto,
+      el('button', { type: 'button', onclick: () => vistaPrevia() }, 'Ver movimientos'),
+    ),
+    resultado,
+  );
 }
 
 // ---------------------------------------------------------------- libros
@@ -1667,6 +2451,10 @@ function vistaConfiguracion() {
 
 const VISTAS = {
   inicio: vistaInicio,
+  presupuesto: vistaPresupuesto,
+  fijos: vistaFijos,
+  ahorro: vistaAhorro,
+  importar: vistaImportar,
   libros: vistaLibros,
   asiento: vistaAsiento,
   ventas: vistaVentas,
