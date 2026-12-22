@@ -87,6 +87,14 @@ Rutas: `GET /facturacion` (¿se puede facturar?, ¿es real?), `GET` y `POST /fac
   momento y también al entrar a Inicio o a Facturar.
 - **Las facturas de prueba** (homologación o mock) no se registran solas: no son ingresos.
 
+## Uso diario en Windows
+
+`scripts/windows/instalar.ps1` instala y actualiza `datanova-contable` y `datanova-fiscal` (carpetas vecinas): baja la
+última versión, compila y crea los accesos directos. `scripts/windows/iniciar.ps1` arranca los dos en segundo plano,
+sin ventanas, desde el ícono del escritorio o al iniciar sesión en Windows; si ya corren, no hace nada. Los registros
+quedan en `datanova-contable-datos\registros`. La configuración de producción de fiscal se lee de
+`datanova-produccion\produccion.env`. No hace falta ser administrador.
+
 ## Compras e IVA (etapa 3)
 
 Los comprobantes de compra se cargan a mano (`RepositorioCompras.registrar`) con los importes impresos en el
@@ -153,5 +161,5 @@ conceptos de la declaración jurada.
 - Errores: `400 VALIDACION`, `401 NO_AUTENTICADO`, `404` (`EMPRESA_INEXISTENTE`, `NO_ENCONTRADO`…), `409 DUPLICADO`,
   `422 RECHAZADO` con el `motivo` del dominio, `502 FISCAL_NO_DISPONIBLE`.
 - Las pantallas son archivos estáticos sin datos adentro; piden la clave y la guardan solo en la pestaña
-  (`sessionStorage`). Escriben todo con `textContent` y se sirven con `Content-Security-Policy: default-src 'self'`.
+  (`sessionStorage`), salvo que la persona tilde "Recordarme en esta PC" (`localStorage`; "Salir" la borra). Escriben todo con `textContent` y se sirven con `Content-Security-Policy: default-src 'self'`.
   Los importes se manejan como texto: los totales del asiento manual se suman en centavos enteros (`BigInt`).
