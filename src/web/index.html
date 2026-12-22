@@ -3,34 +3,36 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Datanova Contable</title>
+    <title>Datanova · Mis cuentas</title>
     <link rel="stylesheet" href="/estilos.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header>
-      <h1>Datanova Contable</h1>
+      <h1>Mis cuentas</h1>
       <div id="sesion">
         <label>Clave de acceso <input id="clave" type="password" autocomplete="off" /></label>
         <button id="entrar" type="button">Entrar</button>
       </div>
       <div id="empresa-barra" hidden>
         <label
-          >Empresa
+          >Espacio
           <select id="empresa"></select
         ></label>
-        <button id="nueva-empresa" type="button" class="secundario">Nueva empresa</button>
+        <button id="nueva-empresa" type="button" class="secundario">Nuevo espacio</button>
         <button id="salir" type="button" class="secundario">Salir</button>
       </div>
     </header>
     <nav id="menu" hidden>
-      <button type="button" data-vista="libros">Libros</button>
-      <button type="button" data-vista="asiento">Asiento manual</button>
-      <button type="button" data-vista="ventas">Ventas</button>
-      <button type="button" data-vista="compras">Compras</button>
-      <button type="button" data-vista="iva">IVA</button>
-      <button type="button" data-vista="tesoreria">Tesorería</button>
-      <button type="button" data-vista="configuracion">Configuración</button>
+      <button type="button" data-vista="inicio">Inicio</button>
+      <button type="button" data-vista="configuracion">Ajustes</button>
+      <button type="button" data-vista="libros" data-contador hidden>Libros</button>
+      <button type="button" data-vista="asiento" data-contador hidden>Asiento manual</button>
+      <button type="button" data-vista="ventas" data-contador hidden>Ventas</button>
+      <button type="button" data-vista="compras" data-contador hidden>Compras</button>
+      <button type="button" data-vista="iva" data-contador hidden>IVA</button>
+      <button type="button" data-vista="tesoreria" data-contador hidden>Tesorería</button>
+      <button type="button" id="modo-contador" class="interruptor" aria-pressed="false">Modo contador</button>
     </nav>
     <div id="aviso" role="status" hidden></div>
     <main id="contenido">

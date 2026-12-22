@@ -117,6 +117,13 @@ conceptos de la declaración jurada.
   `POST /v1/empresas/:empresaId/modelo {modelo}` carga en una sola transacción el plan de cuentas, las reglas de
   ventas y compras y las cajas y bancos del modelo. Solo en una empresa sin cuentas (si no, `409 PLAN_YA_CARGADO`).
   Hoy hay uno, `monotributo-servicios`, sin revisión profesional (ver `CONSULTAS-CONTADOR.md`).
+- Pantalla de inicio (gastos): `POST /gastos` anota un gasto (debe categoría / haber efectivo, banco o
+  tarjeta) con el ticket opcional en base64, que se valida por su contenido (JPG, PNG, WEBP o PDF, hasta 8 MB)
+  y se guarda en `adjuntos_gasto` (migración 005). `GET /gastos/:id/adjunto` lo devuelve con
+  `Content-Security-Policy: sandbox`. `GET /resumen` da ingresos, gastos y totales por categoría y por mes
+  (`src/contable/gastos.ts`). `POST /gastos/:id/anulacion` lo anula con un contraasiento en su misma fecha.
+  `POST /gastos-personales` suma el grupo 5.9 a un plan existente. Las pantallas contables quedan detrás de
+  "Modo contador".
 - Errores: `400 VALIDACION`, `401 NO_AUTENTICADO`, `404` (`EMPRESA_INEXISTENTE`, `NO_ENCONTRADO`…), `409 DUPLICADO`,
   `422 RECHAZADO` con el `motivo` del dominio, `502 FISCAL_NO_DISPONIBLE`.
 - Las pantallas son archivos estáticos sin datos adentro; piden la clave y la guardan solo en la pestaña
