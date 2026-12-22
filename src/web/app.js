@@ -1368,7 +1368,7 @@ function vistaImportar() {
           {},
           `${r.perfil ? `Reconocí el formato de ${r.perfil === 'macro' ? 'Macro' : 'Santander'}. ` : ''}Encontré ${r.filas.length} movimientos; ${nuevas} son nuevos.`,
           r.errores.length
-            ? ` ${r.errores.length} líneas no se pueden importar (${[...new Set(r.errores.map((e) => MOTIVOS_LINEA[e.motivo]))].join(', ')}).`
+            ? ` ${r.errores.length === 1 ? '1 línea no se puede importar' : `${r.errores.length} líneas no se pueden importar`} (${[...new Set(r.errores.map((e) => MOTIVOS_LINEA[e.motivo]))].join(', ')}).`
             : '',
         ),
         el(

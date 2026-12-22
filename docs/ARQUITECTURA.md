@@ -124,6 +124,16 @@ conceptos de la declaración jurada.
   (`src/contable/gastos.ts`). `POST /gastos/:id/anulacion` lo anula con un contraasiento en su misma fecha.
   `POST /gastos-personales` suma el grupo 5.9 a un plan existente. Las pantallas contables quedan detrás de
   "Modo contador".
+- Planificación (`src/contable/planificacion.ts`, `RepositorioPlanificacion`, migración 006): presupuestos por
+  categoría (versionados; tope 0 = sin tope), gastos fijos y cuotas (con baja y pagos ligados a un gasto),
+  metas de ahorro (asiento entre la cuenta Ahorros 1.1.04 y el medio usado) y comparación con el mes anterior.
+  Rutas `/presupuestos`, `/fijos`, `/metas`, `/comparacion`.
+- Importación de resúmenes: `src/contable/extracto-texto.ts` lee texto pegado o CSV (encuentra la fila de títulos
+  por nombre o por un perfil conocido de `PERFILES`, convierte importes sin floats) y `src/importacion/pdf.ts`
+  reconstruye la tabla de un PDF con texto (pdf.js, `isEvalSupported: false`). `POST /importaciones/vista-previa`
+  marca lo ya importado (huella por línea), sugiere categoría y el gasto fijo que paga; `POST /importaciones`
+  guarda todo o nada. Los perfiles de Macro y Santander salen de los títulos que informó el usuario; el signo
+  de los importes está marcado `TODO(confirmar)` hasta ver un archivo real.
 - Errores: `400 VALIDACION`, `401 NO_AUTENTICADO`, `404` (`EMPRESA_INEXISTENTE`, `NO_ENCONTRADO`…), `409 DUPLICADO`,
   `422 RECHAZADO` con el `motivo` del dominio, `502 FISCAL_NO_DISPONIBLE`.
 - Las pantallas son archivos estáticos sin datos adentro; piden la clave y la guardan solo en la pestaña

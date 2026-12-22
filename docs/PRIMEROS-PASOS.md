@@ -43,6 +43,16 @@ Si ya tenías un espacio creado de antes, en **Inicio** aparece un botón para s
   ticket. Las fotos se achican solas antes de guardarse.
 - **Ver en qué gastaste**: en la misma pantalla, el total del mes y una barra por categoría. Con las flechas
   cambiás de mes.
+- **Importar un resumen** (pantalla **Importar**): elegís de qué cuenta es (Banco, Tarjeta, Billetera), subís el
+  PDF de Macro o el CSV, o pegás las filas copiadas (Santander, Mercado Pago) con la fila de títulos. Ves cada
+  movimiento antes de guardarlo, elegís la categoría (la próxima vez la sugiere sola) y los débitos automáticos
+  de tus gastos fijos quedan marcados como pagados. Importar dos veces el mismo resumen no duplica nada.
+- **Presupuesto**: un tope por mes para cada categoría. En Inicio aparece un aviso al llegar al 80 % y al pasarte.
+- **Fijos y cuotas**: alquiler, servicios, suscripciones y compras en cuotas, con el día de vencimiento. En Inicio
+  te avisa 3 días antes y cuando venció, con un botón "Ya lo pagué".
+- **Ahorro**: metas con cuánto querés juntar y para cuándo. "Ahorré" pasa la plata del banco a la cuenta Ahorros
+  y te dice cuánto separar por mes.
+- **Comparar meses**: en "En qué gastaste" cada categoría muestra cuánto más o menos que el mes anterior.
 - **Lo que entra**: tus facturas de fiscal se traen desde **Modo contador → Ventas → Importar desde fiscal**.
 - **Modo contador**: el botón de la derecha muestra las pantallas contables (libros, compras con IVA, tesorería,
   conciliación). Todo lo que anotás en Inicio también está ahí, como asientos.
