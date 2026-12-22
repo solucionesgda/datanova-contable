@@ -24,12 +24,23 @@ function Wait-Puerto([int]$Puerto) {
   return $false
 }
 
+# Version managers put a launcher named node.exe on the PATH: ask it for the real one, from the service folder
+# because the version may depend on it (.nvmrc).
+function Get-Node([string]$Carpeta) {
+  $enPath = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($null -eq $enPath) { throw 'No se encontro Node en esta PC.' }
+  Push-Location $Carpeta
+  try { $real = & $enPath.Source -p process.execPath | Select-Object -Last 1 } finally { Pop-Location }
+  if ($real -and (Test-Path $real)) { return $real }
+  return $enPath.Source
+}
+
 function Start-Servicio([string]$Nombre, [string]$Carpeta, [string]$ArchivoEnv, [int]$Puerto) {
   if (Test-Puerto $Puerto) { return }
   $log = Join-Path $Registros "$Nombre.log"
   $err = Join-Path $Registros "$Nombre.error.log"
   foreach ($f in $log, $err) { if (Test-Path $f) { Move-Item $f "$f.anterior" -Force } }
-  $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+  $node = Get-Node $Carpeta
   Start-Process -FilePath $node -ArgumentList "--env-file=`"$ArchivoEnv`"", 'dist/main.js' -WorkingDirectory $Carpeta `
     -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError $err
 }
