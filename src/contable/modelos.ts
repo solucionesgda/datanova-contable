@@ -30,11 +30,15 @@ const c = (codigo: string, nombre: string, tipo: Cuenta['tipo'], imputable = tru
 
 /**
  * Personal spending categories, for a one-person business where the owner tracks everything in one place.
- * They hang from "5.9 Gastos personales" so the home screen can show them apart from business expenses.
+ * Also the savings account used by savings goals. Categories hang from "5.9 Gastos personales" so the home screen can show them apart from business expenses.
  * TODO(confirmar): un profesional podría preferir registrarlos como retiros del titular (patrimonio neto) en
  * vez de egresos (CONSULTAS-CONTADOR, punto 8).
  */
+/** Savings account where money set aside for a goal is kept (metas de ahorro). */
+export const CUENTA_AHORROS = '1.1.04';
+
 export const GASTOS_PERSONALES: readonly Cuenta[] = [
+  c(CUENTA_AHORROS, 'Ahorros', 'ACTIVO'),
   c('5.9', 'Gastos personales', 'RESULTADO_NEGATIVO', false),
   c('5.9.01', 'Supermercado', 'RESULTADO_NEGATIVO'),
   c('5.9.02', 'Comida afuera y delivery', 'RESULTADO_NEGATIVO'),
