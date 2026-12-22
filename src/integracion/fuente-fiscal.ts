@@ -32,7 +32,21 @@ export type SaludFiscal = z.infer<typeof SaludFiscal>;
 /** No usable answer from fiscal: whatever was asked may or may not have happened. */
 export class ErrorFuenteFiscal extends Error {
   override readonly name = 'ErrorFuenteFiscal';
+
+  constructor(
+    message: string,
+    /** FISCAL_CLAVE_RECHAZADA: the service is up, but FISCAL_API_KEY is not its key. */
+    readonly codigo: 'FISCAL_NO_DISPONIBLE' | 'FISCAL_CLAVE_RECHAZADA' = 'FISCAL_NO_DISPONIBLE',
+  ) {
+    super(message);
+  }
 }
+
+const errorHttp = (status: number): ErrorFuenteFiscal =>
+  new ErrorFuenteFiscal(
+    `datanova-fiscal answered HTTP ${String(status)}`,
+    status === 401 ? 'FISCAL_CLAVE_RECHAZADA' : 'FISCAL_NO_DISPONIBLE',
+  );
 
 /** Fiscal answered and refused the request, so no comprobante was created. */
 export class RechazoFiscal extends Error {
@@ -100,15 +114,14 @@ export class ClienteFiscalHttp implements EmisorFiscal {
     url.searchParams.set('desde', String(desde));
     url.searchParams.set('limite', String(limite));
     const r = await this.pedir(url);
-    if (!r.ok) throw new ErrorFuenteFiscal(`datanova-fiscal answered HTTP ${String(r.status)}`);
+    if (!r.ok) throw errorHttp(r.status);
     return this.leer(ListaAutorizados, r.cuerpo);
   }
 
   async salud(): Promise<SaludFiscal> {
     const r = await this.pedir(new URL('/v1/salud', this.urlBase));
     // 503 carries the same body, with estado ERROR.
-    if (!r.ok && r.status !== 503)
-      throw new ErrorFuenteFiscal(`datanova-fiscal answered HTTP ${String(r.status)}`);
+    if (!r.ok && r.status !== 503) throw errorHttp(r.status);
     return this.leer(SaludFiscal, r.cuerpo);
   }
 
@@ -128,8 +141,7 @@ export class ClienteFiscalHttp implements EmisorFiscal {
     );
     if (r.ok) return this.leer(ComprobanteEmitido, r.cuerpo);
     const p = Problema.safeParse(r.cuerpo);
-    if (r.status >= 500 || !p.success || NO_ES_RECHAZO.has(p.data.codigo))
-      throw new ErrorFuenteFiscal(`datanova-fiscal answered HTTP ${String(r.status)}`);
+    if (r.status >= 500 || !p.success || NO_ES_RECHAZO.has(p.data.codigo)) throw errorHttp(r.status);
     const campos = (p.data.errores ?? []).map((e) => `${e.campo}: ${e.mensaje}`).join('; ');
     throw new RechazoFiscal(p.data.codigo, campos === '' ? p.data.title : campos);
   }
@@ -138,7 +150,7 @@ export class ClienteFiscalHttp implements EmisorFiscal {
     const url = new URL('/v1/comprobantes', this.urlBase);
     url.searchParams.set('referenciaExterna', referencia);
     const r = await this.pedir(url);
-    if (!r.ok) throw new ErrorFuenteFiscal(`datanova-fiscal answered HTTP ${String(r.status)}`);
+    if (!r.ok) throw errorHttp(r.status);
     return this.leer(z.object({ items: z.array(ComprobanteEmitido) }), r.cuerpo).items[0] ?? null;
   }
 }

@@ -64,6 +64,8 @@ const MENSAJES = {
   MONEDA_EXTRANJERA_NO_SOPORTADA: 'Todavía no se registran comprobantes en moneda extranjera.',
   FISCAL_NO_CONFIGURADO: 'Falta configurar FISCAL_URL y FISCAL_API_KEY en el archivo .env.',
   FISCAL_NO_DISPONIBLE: 'No se pudo conectar con el servicio fiscal. ¿Está corriendo?',
+  FISCAL_CLAVE_RECHAZADA:
+    'El servicio fiscal está corriendo, pero la clave FISCAL_API_KEY del archivo .env no es la suya.',
   FISCAL_DESACTUALIZADO: 'Hay que actualizar datanova-fiscal para poder facturar desde acá.',
   FISCAL_CON_PROBLEMAS:
     'El servicio fiscal tiene un problema (certificado, reloj o base). Miralo antes de facturar.',
